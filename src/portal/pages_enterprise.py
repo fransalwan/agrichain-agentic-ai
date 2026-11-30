@@ -26,10 +26,18 @@ def _locked(value: Any) -> bool:
 # ===========================================================================
 def agrofarm_fields() -> None:
     state = ui.require_cycle()
-    blocks = state.get("agrofarm_monitoring", [])
+    cid = core.target_company_id("agrofarm")
+    comp = core.COMPANIES[cid]
+    trig = state.get("trigger_mode", "NORMAL")
+    ok_mon, mon = core.api_read(
+        "GET", "/api/v1/agrofarm/monitoring",
+        params={"company_id": cid, "extreme_rain": trig == "EXTREME_RAIN", "sensor_outage": trig == "SENSOR_OUTAGE"},
+        spinner=f"Memuat data lahan {comp.short_name} (:8001)…",
+    )
+    blocks = mon.get("blocks", []) if ok_mon else state.get("agrofarm_monitoring", [])
 
-    ui.section("Kondisi blok lahan",
-               "Status dihitung dari NDVI (kehijauan tanaman) dibanding rata-rata 14 hari dan curah hujan.")
+    ui.section(f"Kondisi blok lahan · {comp.display_name}",
+               f"Lokasi: {comp.location} · Port API `:8001` · Status dihitung dari NDVI dibanding rata-rata 14 hari dan curah hujan.")
     if any(b.get("stale_data") for b in blocks):
         st.warning("Sensor salah satu blok mati ≥ 3 hari. Perkiraan memakai data historis dan rentangnya diperlebar.",
                    icon=":material/sensors_off:")
@@ -71,16 +79,18 @@ def agrofarm_fields() -> None:
         submitted = st.form_submit_button("Hitung perkiraan", type="primary", icon=":material/calculate:")
 
     with right:
-        if submitted or "agro_pred" not in st.session_state:
+        pred_key = f"agro_pred_{cid}"
+        if submitted or pred_key not in st.session_state:
             payload = {
+                "company_id": cid,
                 "block_id": blk, "lot_id": cur.get("lot_id", "H003"), "area_ha": area,
                 "avg_temp_c": float(cur.get("avg_temp_c", 26.5)), "soil_moisture_pct": float(cur.get("soil_moisture_pct", 66.0)),
                 "rainfall_mm": rain, "fertilizer_kg_ha": 165.0, "crop_age_days": int(age), "ndvi": ndvi,
                 "extreme_rain_flag": rain > 90, "sensor_offline_days": 3 if offline else 0,
             }
             ok, res = core.api_call("POST", "/api/v1/agrofarm/predict", token=core.token(), json=payload)
-            st.session_state["agro_pred"] = (ok, res)
-        ok, res = st.session_state["agro_pred"]
+            st.session_state[pred_key] = (ok, res)
+        ok, res = st.session_state[pred_key]
         if not ok:
             st.error(res, icon=":material/error:")
         else:
@@ -143,10 +153,12 @@ PERFORMATIVE = {
 
 def koperasi_pricing() -> None:
     state = ui.require_cycle()
-    st.caption("Perkiraan harga pasar per grade dan penilaian tawaran pembeli.")
+    cid = core.target_company_id("koperasi")
+    comp = core.COMPANIES[cid]
+    st.caption(f"**{comp.display_name}** ({comp.location} · Port API `:8002`) — Perkiraan harga pasar per grade dan penilaian tawaran pembeli.")
 
-    grade = st.segmented_control("Grade tomat", ["A", "B", "C"], default="A", required=True, key="kop_grade")
-    ok, res = core.api_read("POST", "/api/v1/koperasi/price-forecast", json={"grade": grade})
+    grade = st.segmented_control("Grade tomat", ["A", "B", "C"], default="A", required=True, key=f"kop_grade_{cid}")
+    ok, res = core.api_read("POST", "/api/v1/koperasi/price-forecast", json={"company_id": cid, "grade": grade})
     if not ok:
         st.error(res, icon=":material/error:")
         return
@@ -213,13 +225,17 @@ def _cnn_samples() -> List[Dict[str, Any]]:
 
 def freshfood_quality() -> None:
     ui.require_cycle()
-    ui.section("Inspeksi mutu & keamanan pangan",
-               "Lot yang gagal salah satu uji keamanan otomatis diblokir (0 kg masuk jalur pangan).")
+    cid = core.target_company_id("freshfood")
+    comp = core.COMPANIES[cid]
+    ui.section(f"Inspeksi mutu & keamanan pangan · {comp.display_name}",
+               f"Lokasi: {comp.location} · Port API `:8003` · Lot yang gagal uji keamanan otomatis diblokir (0 kg masuk jalur pangan).")
+    lot_opts = ["G001", "G002", "H003"] if cid == "freshfood_sby" else ["H001", "H002", "H003"]
+    blk_opts = ["GRT-01", "GRT-02", "BLK-11"] if cid == "freshfood_sby" else ["BLK-07", "BLK-03", "BLK-11"]
     left, right = st.columns([1, 1.1])
-    with left, st.form("ff_qc", border=True):
+    with left, st.form(f"ff_qc_{cid}", border=True):
         c1, c2 = st.columns(2)
-        lot = c1.selectbox("Lot", ["H001", "H002", "H003"], index=2)
-        block = c2.selectbox("Blok asal", ["BLK-07", "BLK-03", "BLK-11"], index=2)
+        lot = c1.selectbox("Lot", lot_opts, index=2)
+        block = c2.selectbox("Blok asal", blk_opts, index=2)
         qty = c1.number_input("Volume (kg)", 100.0, 3000.0, 1000.0, 100.0)
         ph = c2.number_input("pH (aman 4,0–4,6)", 3.0, 6.0, 4.35, 0.05)
         pest = c1.number_input("Residu pestisida (ppm, maks 0,05)", 0.0, 0.2, 0.02, 0.01)
@@ -228,16 +244,17 @@ def freshfood_quality() -> None:
         run = st.form_submit_button("Jalankan inspeksi", type="primary", icon=":material/biotech:")
 
     with right:
+        qc_key = f"ff_qc_res_{cid}"
         if run:
-            payload = {"lot_id": lot, "block_id": block, "qty_kg": qty, "ph_level": ph, "pesticide_residue_ppm": pest,
-                       "microbial_pass": microbe, "defect_ratio": defect / 100}
-            st.session_state["ff_qc_res"] = core.api_call("POST", "/api/v1/freshfood/qc-inspect", token=core.token(),
-                                                          json=payload)
-        if "ff_qc_res" not in st.session_state:
+            payload = {"company_id": cid, "lot_id": lot, "block_id": block, "qty_kg": qty, "ph_level": ph,
+                       "pesticide_residue_ppm": pest, "microbial_pass": microbe, "defect_ratio": defect / 100}
+            st.session_state[qc_key] = core.api_call("POST", "/api/v1/freshfood/qc-inspect", token=core.token(),
+                                                     json=payload)
+        if qc_key not in st.session_state:
             with st.container(border=True):
                 st.caption("Hasil inspeksi akan tampil di sini.")
         else:
-            ok, res = st.session_state["ff_qc_res"]
+            ok, res = st.session_state[qc_key]
             if not ok:
                 st.error(res, icon=":material/error:")
             else:
@@ -275,12 +292,17 @@ def freshfood_quality() -> None:
 
 def freshfood_schedule() -> None:
     state = ui.require_cycle()
+    cid = core.target_company_id("freshfood")
+    comp = core.COMPANIES[cid]
     ff = state.get("freshfood_qc_feedback", {})
-    st.caption("Lot diproses berdasarkan umur simpan terpendek lebih dulu (FEFO).")
-    overtime = st.toggle("Aktifkan shift lembur (+500 kg, dok buka hingga 14:00)",
-                         value=bool(state["global_kpis"].get("overtime_activated")), key="ff_overtime")
-    ok, res = core.api_read("POST", "/api/v1/freshfood/schedule", json={"include_overtime": overtime},
-                            spinner="Menyusun jadwal…")
+    st.caption(f"**{comp.display_name}** ({comp.location} · Port API `:8003` · Kapasitas {fmt_kg(comp.capacity_kg)} reguler + {fmt_kg(comp.overtime_capacity_kg)} lembur) — Lot diproses berdasarkan umur simpan terpendek (FEFO).")
+    overtime = st.toggle(
+        f"Aktifkan shift lembur (+{fmt_kg(comp.overtime_capacity_kg)}, dok buka hingga {comp.dock_close_ot})",
+        value=bool(state["global_kpis"].get("overtime_activated")),
+        key=f"ff_overtime_{cid}",
+    )
+    ok, res = core.api_read("POST", "/api/v1/freshfood/schedule", json={"company_id": cid, "include_overtime": overtime},
+                            spinner=f"Menyusun jadwal {comp.short_name}…")
     if not ok:
         st.error(res, icon=":material/error:")
         return
@@ -338,15 +360,17 @@ def _route_map(plan: Dict[str, Any]) -> go.Figure:
 
 def coldchain_routes() -> None:
     state = ui.require_cycle()
-    st.caption("Rute dioptimalkan agar semua tiba dalam jam terima mitra dengan suhu 7–12 °C.")
+    cid = core.target_company_id("coldchain")
+    comp = core.COMPANIES[cid]
+    st.caption(f"**{comp.display_name}** ({comp.location} · Port API `:8004`) — Rute dioptimalkan agar semua tiba dalam jam terima mitra dengan suhu 7–12 °C.")
     default = {"COLD_STORAGE_FAILURE": "COLD_STORAGE_DROP", "COMPOUND": "COLD_STORAGE_DROP",
                "EXTREME_RAIN": "ROAD_DISRUPTION"}.get(state["trigger_mode"], "NORMAL")
     with st.container(horizontal=True):
         scen = st.segmented_control("Kondisi", list(VRPTW_SCENARIOS), default=default, required=True,
-                                    format_func=VRPTW_SCENARIOS.get, key=f"cc_scen_{state['trigger_mode']}")
+                                    format_func=VRPTW_SCENARIOS.get, key=f"cc_scen_{cid}_{state['trigger_mode']}")
         traffic = st.segmented_control("Lalu lintas", list(TRAFFIC), default=1, required=True,
-                                       format_func=TRAFFIC.get, key="cc_traffic")
-    ok, res = core.api_read("POST", "/api/v1/coldchain/vrptw", json={"scenario": scen, "traffic_level": traffic},
+                                       format_func=TRAFFIC.get, key=f"cc_traffic_{cid}")
+    ok, res = core.api_read("POST", "/api/v1/coldchain/vrptw", json={"company_id": cid, "scenario": scen, "traffic_level": traffic},
                             spinner="Menghitung rute terbaik…")
     if not ok:
         st.error(res, icon=":material/error:")
@@ -373,16 +397,17 @@ def coldchain_routes() -> None:
 
 
 @st.dialog("Tambah kendaraan")
-def _vehicle_dialog() -> None:
-    with st.form("cc_vehicle"):
-        vid = st.text_input("ID kendaraan", "V005")
+def _vehicle_dialog(cid: str) -> None:
+    default_vid = "N004" if cid == "coldchain_segar" else "V005"
+    with st.form(f"cc_vehicle_{cid}"):
+        vid = st.text_input("ID kendaraan", default_vid)
         cap = st.number_input("Kapasitas (kg)", 500, 10000, 3500, 250)
         status = st.selectbox("Status", ["Available", "In Transit", "Maintenance"],
                               format_func={"Available": "Tersedia", "In Transit": "Dalam perjalanan", "Maintenance": "Perawatan"}.get)
         driver = st.text_input("Pengemudi", "D-005 (Eko P.)")
         if st.form_submit_button("Simpan", type="primary"):
             ok, res = core.api_call("POST", "/api/v1/coldchain/fleet", token=core.token(), json={
-                "vehicle_id": vid, "capacity_kg": cap, "min_temp_c": 7.0, "max_temp_c": 12.0, "status": status, "driver_ref": driver})
+                "company_id": cid, "vehicle_id": vid, "capacity_kg": cap, "min_temp_c": 7.0, "max_temp_c": 12.0, "status": status, "driver_ref": driver})
             if ok:
                 st.session_state["_toast"] = (f"Kendaraan {vid} tersimpan.", ":material/check_circle:")
                 st.rerun()
@@ -390,18 +415,19 @@ def _vehicle_dialog() -> None:
 
 
 @st.dialog("Buat permintaan kirim")
-def _shipment_dialog() -> None:
-    with st.form("cc_ship"):
+def _shipment_dialog(cid: str) -> None:
+    default_sid = "SH-N03" if cid == "coldchain_segar" else "SH004"
+    with st.form(f"cc_ship_{cid}"):
         c1, c2 = st.columns(2)
-        sid = c1.text_input("ID pengiriman", "SH004")
-        lot = c2.text_input("Lot", "H004")
+        sid = c1.text_input("ID pengiriman", default_sid)
+        lot = c2.text_input("Lot", "G003" if cid == "coldchain_segar" else "H004")
         qty = c1.number_input("Volume (kg)", 100, 5000, 800, 100)
-        dest = c2.selectbox("Tujuan", ["SuperMart_DC", "FreshFood_Plant", "SuperMart_B2", "Partner3PL_WH"])
+        dest = c2.selectbox("Tujuan", ["SuperMart_DC", "FreshFood_Plant", "SuperMart_DC_BDG", "FreshFood_Plant_SBY", "Partner3PL_WH"])
         ready = c1.text_input("Siap diambil (JJ:MM)", "08:30")
         deadline = c2.text_input("Batas tiba (JJ:MM)", "12:30")
         if st.form_submit_button("Simpan", type="primary"):
             ok, res = core.api_call("POST", "/api/v1/coldchain/shipments", token=core.token(), json={
-                "shipment_id": sid, "lot_id": lot, "quantity_kg": qty, "destination": dest, "ready_time": ready, "deadline": deadline})
+                "company_id": cid, "shipment_id": sid, "lot_id": lot, "quantity_kg": qty, "destination": dest, "ready_time": ready, "deadline": deadline})
             if ok:
                 st.session_state["_toast"] = (f"Permintaan {sid} tersimpan.", ":material/check_circle:")
                 st.rerun()
@@ -410,27 +436,30 @@ def _shipment_dialog() -> None:
 
 def coldchain_fleet() -> None:
     ui.require_cycle()
+    cid = core.target_company_id("coldchain")
+    comp = core.COMPANIES[cid]
+    st.caption(f"**{comp.display_name}** ({comp.location} · Port API `:8004`)")
     fleet_tab, ship_tab = st.tabs(["Armada", "Permintaan kirim"])
     with fleet_tab:
         with st.container(horizontal=True, horizontal_alignment="right"):
-            if st.button("Tambah kendaraan", icon=":material/add:", type="primary"):
-                _vehicle_dialog()
-        ok, res = core.api_call("GET", "/api/v1/coldchain/fleet", token=core.token())
+            if st.button("Tambah kendaraan", icon=":material/add:", type="primary", key=f"add_veh_{cid}"):
+                _vehicle_dialog(cid)
+        ok, res = core.api_call("GET", "/api/v1/coldchain/fleet", token=core.token(), params={"company_id": cid})
         if ok:
             st.dataframe(pd.DataFrame(res["vehicles"]).rename(columns={
-                "vehicle_id": "Kendaraan", "reefer_type": "Jenis", "capacity_kg": "Kapasitas (kg)",
+                "company_id": "Perusahaan", "vehicle_id": "Kendaraan", "reefer_type": "Jenis", "capacity_kg": "Kapasitas (kg)",
                 "min_temp_c": "Suhu min (°C)", "max_temp_c": "Suhu maks (°C)", "status": "Status",
                 "driver_ref": "Pengemudi", "maintenance_due": "Jadwal servis"}), hide_index=True)
         else:
             st.error(res)
     with ship_tab:
         with st.container(horizontal=True, horizontal_alignment="right"):
-            if st.button("Buat permintaan", icon=":material/add:", type="primary"):
-                _shipment_dialog()
-        ok, res = core.api_call("GET", "/api/v1/coldchain/shipments", token=core.token())
+            if st.button("Buat permintaan", icon=":material/add:", type="primary", key=f"add_ship_{cid}"):
+                _shipment_dialog(cid)
+        ok, res = core.api_call("GET", "/api/v1/coldchain/shipments", token=core.token(), params={"company_id": cid})
         if ok:
             st.dataframe(pd.DataFrame(res["shipments"]).rename(columns={
-                "shipment_id": "Pengiriman", "lot_id": "Lot", "product": "Produk", "grade": "Grade",
+                "company_id": "Perusahaan", "shipment_id": "Pengiriman", "lot_id": "Lot", "product": "Produk", "grade": "Grade",
                 "quantity_kg": "Volume (kg)", "pickup": "Ambil di", "destination": "Tujuan", "ready_time": "Siap",
                 "deadline": "Batas tiba", "req_temp_min_c": "Suhu min", "req_temp_max_c": "Suhu maks",
                 "shelf_life_hours": "Umur simpan (jam)", "priority": "Prioritas", "status": "Status"}), hide_index=True)
@@ -483,7 +512,8 @@ def coldchain_temperature() -> None:
     with right:
         if go_eta:
             st.session_state["cc_eta_res"] = core.api_call("POST", "/api/v1/coldchain/eta", token=core.token(), json={
-                "distance_km": dist, "traffic_level": traf, "num_stops": int(stops), "weather_severity": weather})
+                "company_id": core.target_company_id("coldchain"), "distance_km": dist, "traffic_level": traf,
+                "num_stops": int(stops), "weather_severity": weather})
         if "cc_eta_res" in st.session_state:
             ok, res = st.session_state["cc_eta_res"]
             if ok:
@@ -499,19 +529,20 @@ def coldchain_temperature() -> None:
 # SuperMart
 # ===========================================================================
 @st.dialog("Buat pesanan pembelian")
-def _po_dialog() -> None:
+def _po_dialog(cid: str) -> None:
     st.caption("Grade C tidak diterima. Porsi pengganti Grade B maksimal 30%.")
-    with st.form("sm_po"):
+    default_po = "PO-SM-BDG-002" if cid == "supermart_bdg" else "PO-SM-002"
+    with st.form(f"sm_po_{cid}"):
         c1, c2 = st.columns(2)
-        po_id = c1.text_input("No. pesanan", "PO-SM-002")
-        lot = c2.text_input("Lot", "H001")
+        po_id = c1.text_input("No. pesanan", default_po)
+        lot = c2.text_input("Lot", "G001" if cid == "supermart_bdg" else "H001")
         grade = c1.selectbox("Grade", ["A", "B", "C"])
         qty = c2.number_input("Volume (kg)", 100.0, 5000.0, 1200.0, 100.0)
-        price = c1.number_input("Harga sepakat (Rp/kg)", 3000.0, 15000.0, 10000.0, 100.0)
+        price = c1.number_input("Harga sepakat (Rp/kg)", 3000.0, 15000.0, 9800.0 if cid == "supermart_bdg" else 10000.0, 100.0)
         sub = c2.number_input("Porsi pengganti Grade B (%)", 0.0, 50.0, 0.0, 5.0)
         if st.form_submit_button("Kirim pesanan", type="primary"):
             ok, res = core.api_call("POST", "/api/v1/supermart/po", token=core.token(), json={
-                "po_id": po_id, "lot_id": lot, "grade": grade, "qty_kg": qty, "agreed_price_rp": price, "grade_b_sub_pct": sub})
+                "company_id": cid, "po_id": po_id, "lot_id": lot, "grade": grade, "qty_kg": qty, "agreed_price_rp": price, "grade_b_sub_pct": sub})
             if ok:
                 st.session_state["_toast"] = (f"Pesanan {po_id} tersimpan.", ":material/check_circle:")
                 st.rerun()
@@ -520,11 +551,14 @@ def _po_dialog() -> None:
 
 def supermart_demand() -> None:
     state = ui.require_cycle()
+    cid = core.target_company_id("supermart")
+    comp = core.COMPANIES[cid]
+    st.caption(f"**{comp.display_name}** ({comp.location} · Port API `:8005`)")
     trig = state["trigger_mode"]
     ok, f7 = core.api_read("GET", "/api/v1/supermart/forecast-7d",
-                           params={"demand_surge": trig in ("DEMAND_SURGE", "COMPOUND"),
+                           params={"company_id": cid, "demand_surge": trig in ("DEMAND_SURGE", "COMPOUND"),
                                    "early_harvest_signal": trig == "EXTREME_RAIN"},
-                           spinner="Memuat perkiraan permintaan…")
+                           spinner=f"Memuat perkiraan permintaan {comp.short_name}…")
     if not ok:
         st.error(f7, icon=":material/error:")
         return
@@ -541,7 +575,7 @@ def supermart_demand() -> None:
             st.metric("Harga maksimum Grade A", "Tersembunyi", border=True, help=LOCK_HELP)
         else:
             st.metric("Harga maksimum Grade A", f"{fmt_rp(ceiling)}/kg", border=True,
-                      help="Batas harga beli internal SuperMart. Tidak dibagikan ke mitra.")
+                      help=f"Batas harga beli internal {comp.display_name}. Tidak dibagikan ke mitra/kompetitor.")
 
     with st.container(border=True):
         st.markdown("**Perkiraan permintaan 7 hari ke depan**")
@@ -550,12 +584,12 @@ def supermart_demand() -> None:
     with st.container(horizontal=True, vertical_alignment="center"):
         st.subheader("Pesanan pembelian")
         if core.is_owner("supermart"):
-            if st.button("Buat pesanan", icon=":material/add:", type="primary"):
-                _po_dialog()
-    ok, po = core.api_call("GET", "/api/v1/supermart/po", token=core.token())
+            if st.button("Buat pesanan", icon=":material/add:", type="primary", key=f"new_po_{cid}"):
+                _po_dialog(cid)
+    ok, po = core.api_call("GET", "/api/v1/supermart/po", token=core.token(), params={"company_id": cid})
     if ok:
         st.dataframe(pd.DataFrame(po["purchase_orders"]).rename(columns={
-            "po_id": "No. pesanan", "lot_id": "Lot", "grade": "Grade", "qty_kg": "Volume (kg)",
+            "company_id": "Perusahaan", "po_id": "No. pesanan", "lot_id": "Lot", "grade": "Grade", "qty_kg": "Volume (kg)",
             "agreed_price_rp": "Harga (Rp/kg)", "branch": "Cabang", "receiving_window": "Jam terima",
             "grade_b_sub_pct": "Pengganti Grade B (%)", "status": "Status"}), hide_index=True)
     else:
@@ -588,7 +622,8 @@ def supermart_receiving() -> None:
         if check:
             to_min = lambda t: (t.hour - 8) * 60 + t.minute
             st.session_state["sm_sla_res"] = core.api_call("POST", "/api/v1/supermart/goods-receipt-sla", token=core.token(), json={
-                "lot_id": "H001", "delivered_temp_c": temp, "arrival_min": to_min(arr), "deadline_min": to_min(ddl)})
+                "company_id": core.target_company_id("supermart"), "lot_id": "H001", "delivered_temp_c": temp,
+                "arrival_min": to_min(arr), "deadline_min": to_min(ddl)})
         if "sm_sla_res" in st.session_state:
             ok, res = st.session_state["sm_sla_res"]
             if not ok:
@@ -622,19 +657,37 @@ def _keep(state_key: str, widget_key: str) -> None:
 
 
 def partner_workspace() -> None:
-    """One page for the Control Center to open any partner's work pages.
-
-    Selections live in their own session keys (widget state resets on page switches), so
-    "Lihat detail" links from the overview can preselect a partner and page.
-    """
+    """One page for the Control Center to open any partner company's work pages grouped by enterprise type."""
     ss = st.session_state
     ss.setdefault("mitra_ent", "agrofarm")
     ss.setdefault("mitra_sub", {})
+    ss.setdefault("mitra_company", {})
     ss["_w_mitra_ent"] = ss["mitra_ent"]
-    st.segmented_control("Mitra", core.ENTERPRISES, required=True, key="_w_mitra_ent",
-                         format_func=lambda e: ui.ENTERPRISE_NAMES[e][0],
-                         on_change=_keep, args=("mitra_ent", "_w_mitra_ent"))
+    st.segmented_control(
+        "Jenis enterprise", core.ENTERPRISES, required=True, key="_w_mitra_ent",
+        format_func=lambda e: f"{ui.ENTERPRISE_NAMES[e][0]} (:{core.ENTERPRISE_PORTS[e]})",
+        on_change=_keep, args=("mitra_ent", "_w_mitra_ent"),
+    )
     ent = ss["mitra_ent"]
+    tier_comps = core.companies_for_role(ent)
+    comp_ids = [c.company_id for c in tier_comps]
+    cur_cid = ss["mitra_company"].get(ent) if ss["mitra_company"].get(ent) in comp_ids else comp_ids[0]
+    ss["mitra_company"][ent] = cur_cid
+    ss[f"_w_mitra_comp_{ent}"] = cur_cid
+
+    def _keep_comp() -> None:
+        ss["mitra_company"][ent] = ss[f"_w_mitra_comp_{ent}"]
+
+    st.segmented_control(
+        f"Perusahaan di tier {ui.ENTERPRISE_NAMES[ent][0]}",
+        comp_ids,
+        required=True,
+        key=f"_w_mitra_comp_{ent}",
+        on_change=_keep_comp,
+        format_func=lambda cid: f"{core.COMPANIES[cid].display_name} ({core.COMPANIES[cid].location})",
+    )
+    active_comp = core.COMPANIES[ss["mitra_company"][ent]]
+
     pages = ENTERPRISE_PAGES[ent]
     paths = [p for _, _, p in pages]
     sub = ss["mitra_sub"].get(ent) if ss["mitra_sub"].get(ent) in paths else paths[0]
@@ -648,6 +701,6 @@ def partner_workspace() -> None:
                              format_func=lambda p: next(t for _, t, q in pages if q == p))
         sub = ss["mitra_sub"].get(ent, sub) if ss["mitra_sub"].get(ent) in paths else sub
     fn, title, path = next(x for x in pages if x[2] == sub)
-    st.subheader(f"{ui.ENTERPRISE_NAMES[ent][0]} · {title}")
+    st.subheader(f"{active_comp.display_name} (:{active_comp.service_port}) · {title}")
     ui.model_tags(path)
     fn()

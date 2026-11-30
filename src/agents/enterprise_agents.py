@@ -5,7 +5,7 @@ import json
 import zlib
 from collections import Counter
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -17,6 +17,7 @@ from src.models.coldchain_iforest_cvrp import ColdChainMonitoringAndRouting
 from src.models.freshfood_cnn import FreshFoodVisualGradingModel
 from src.models.koperasi_lgbm import KoperasiPriceModel
 from src.models.supermart_xgb import SuperMartDemandModel
+from src.protocols.company_registry import get_company
 from src.protocols.fipa_epcis import (
     A2AMessage,
     AgentCard,
@@ -49,11 +50,11 @@ def _qc_image_pool() -> Dict[str, Any]:
 class AgroFarmAgent(BaseEnterpriseAgent):
     """AGT-01: Deterministic ML + Rule Engine (No LLM) — Random Forest 250 Trees + NDVI + 80% PI (PostgreSQL)."""
 
-    def __init__(self, router: HeterogeneousLLMRouter, model: AgroFarmYieldModel):
-        super().__init__("AGT-01", router)
+    def __init__(self, router: HeterogeneousLLMRouter, model: AgroFarmYieldModel, company_id: Optional[str] = "agrofarm_lembang"):
+        super().__init__("AGT-01", router, company_id=company_id)
         self.model = model
         # Strictly private internal policy (NEVER shared via API)
-        self._private_hpp_per_kg = 4800.0
+        self._private_hpp_per_kg = 4800.0 if company_id == "agrofarm_lembang" else 4600.0
         self._max_autonomous_deferral_hours = 48
 
     def card(self) -> AgentCard:
@@ -127,11 +128,12 @@ class AgroFarmAgent(BaseEnterpriseAgent):
 class KoperasiAgent(BaseEnterpriseAgent):
     """AGT-02: Claude 3.5 Sonnet + LightGBM Price Forecaster + Contract Net Auction (MySQL)."""
 
-    def __init__(self, router: HeterogeneousLLMRouter, model: KoperasiPriceModel):
-        super().__init__("AGT-02", router)
+    def __init__(self, router: HeterogeneousLLMRouter, model: KoperasiPriceModel, company_id: Optional[str] = "koperasi_tani_barat"):
+        super().__init__("AGT-02", router, company_id=company_id)
         self.model = model
         # Strictly private floor prices per grade (Rp/kg) — NEVER shared!
-        self._private_floor_prices = {"A": 9000.0, "B": 6200.0, "C": 3400.0}
+        comp = get_company(company_id) if company_id else None
+        self._private_floor_prices = dict(comp.floor_prices_rp) if (comp and comp.floor_prices_rp) else {"A": 9000.0, "B": 6200.0, "C": 3400.0}
 
     def card(self) -> AgentCard:
         return self.get_agent_card(
@@ -264,11 +266,12 @@ class KoperasiAgent(BaseEnterpriseAgent):
 class FreshFoodAgent(BaseEnterpriseAgent):
     """AGT-03: Gemini 2.5 Flash (Multimodal) + 2D-Conv CNN + Food Safety Guardrail + FEFO Scheduler (MongoDB)."""
 
-    def __init__(self, router: HeterogeneousLLMRouter, model: FreshFoodVisualGradingModel):
-        super().__init__("AGT-03", router)
+    def __init__(self, router: HeterogeneousLLMRouter, model: FreshFoodVisualGradingModel, company_id: Optional[str] = "freshfood_bdg"):
+        super().__init__("AGT-03", router, company_id=company_id)
         self.model = model
-        self.regular_capacity_kg = 2000.0
-        self.overtime_capacity_kg = 500.0
+        comp = get_company(company_id) if company_id else None
+        self.regular_capacity_kg = comp.capacity_kg if (comp and comp.capacity_kg > 0) else 2000.0
+        self.overtime_capacity_kg = comp.overtime_capacity_kg if (comp and comp.overtime_capacity_kg > 0) else 500.0
         self.overtime_surcharge_rp = 800.0
 
     def card(self) -> AgentCard:
@@ -488,10 +491,11 @@ class FreshFoodAgent(BaseEnterpriseAgent):
 class ColdChainAgent(BaseEnterpriseAgent):
     """AGT-04: Deterministic ML + OR-Tools Optimization (No LLM) — Isolation Forest 7-12C + XGBoost ETA + VRPTW (TimescaleDB)."""
 
-    def __init__(self, router: HeterogeneousLLMRouter, model: ColdChainMonitoringAndRouting):
-        super().__init__("AGT-04", router)
+    def __init__(self, router: HeterogeneousLLMRouter, model: ColdChainMonitoringAndRouting, company_id: Optional[str] = "coldchain_prima"):
+        super().__init__("AGT-04", router, company_id=company_id)
         self.model = model
-        self.normal_capacity_kg = 3000.0
+        comp = get_company(company_id) if company_id else None
+        self.normal_capacity_kg = comp.capacity_kg if (comp and comp.capacity_kg > 0) else 3000.0
         self.backup_3pl_capacity_kg = 1500.0
 
     def card(self) -> AgentCard:
@@ -560,12 +564,13 @@ class ColdChainAgent(BaseEnterpriseAgent):
 class SuperMartAgent(BaseEnterpriseAgent):
     """AGT-05: Deterministic ML + Policy Rules (No LLM) — XGBoost 7-Day + Newsvendor PO + SLA Gate (MySQL)."""
 
-    def __init__(self, router: HeterogeneousLLMRouter, model: SuperMartDemandModel):
-        super().__init__("AGT-05", router)
+    def __init__(self, router: HeterogeneousLLMRouter, model: SuperMartDemandModel, company_id: Optional[str] = "supermart_jkt"):
+        super().__init__("AGT-05", router, company_id=company_id)
         self.model = model
         # Strictly private ceiling price (Rp/kg)
-        self._private_ceiling_price_grade_a = 10500.0
-        self._private_ceiling_price_grade_b_surge = 6800.0
+        comp = get_company(company_id) if company_id else None
+        self._private_ceiling_price_grade_a = comp.ceiling_prices_rp.get("A", 10500.0) if (comp and comp.ceiling_prices_rp) else 10500.0
+        self._private_ceiling_price_grade_b_surge = comp.ceiling_prices_rp.get("B", 6800.0) if (comp and comp.ceiling_prices_rp) else 6800.0
 
     def card(self) -> AgentCard:
         return self.get_agent_card(

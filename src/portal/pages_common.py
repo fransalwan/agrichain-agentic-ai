@@ -83,6 +83,63 @@ def global_overview() -> None:
         st.write(core.plain_briefing(state))
         st.caption(f"Siklus {state['cycle_id']} · diperbarui {core.fmt_time(state['_synced_at'])}")
 
+    mc = state.get("multi_company_plan") or {}
+    if mc:
+        ui.section(
+            "Ekosistem multi-perusahaan & arsitektur port (8000–8005)",
+            f"Optimasi MILP lintas {mc.get('total_companies', 10)} perusahaan mitra (multi-supplier & split order).",
+            icon=":material/apartment:",
+        )
+        with st.container(horizontal=True):
+            st.metric("Total pasokan lintas kebun", fmt_kg(mc.get("total_supply_kg", 0)), border=True)
+            st.metric("Susut pangan multi-mitra", fmt_pct(mc.get("food_loss_rate_pct", 0), 2), border=True)
+            st.metric("Pemenuhan multi-mitra", fmt_pct(mc.get("order_fulfillment_rate_pct", 0)), border=True)
+            st.metric("Laba bersih multi-mitra", fmt_rp_short(mc.get("net_ecosystem_profit_rp", 0)), border=True)
+
+        svc_health = core.services_health()
+        c_left, c_right = st.columns([1.2, 1])
+        with c_left, st.container(border=True):
+            st.markdown("**Daftar perusahaan & volume alokasi**")
+            rows = []
+            for cs in mc.get("company_summaries", []):
+                _, online = svc_health.get(cs["enterprise_type"], (cs["service_port"], False))
+                rows.append({
+                    "Jenis": ui.ENTERPRISE_NAMES[cs["enterprise_type"]][0],
+                    "Perusahaan": cs["display_name"],
+                    "Lokasi": cs["location"],
+                    "Port": f":{cs['service_port']} ({'Aktif' if online else 'Standby'})",
+                    "Kapasitas / Kebutuhan (kg)": cs["capacity_kg"],
+                    "Alokasi siklus (kg)": cs["allocated_volume_kg"],
+                })
+            st.dataframe(pd.DataFrame(rows), hide_index=True)
+        with c_right, st.container(border=True):
+            st.markdown("**Alokasi lintas perusahaan (multi-supplier / split order)**")
+            alloc_rows = [
+                {
+                    "Lot": a["lot_id"],
+                    "Asal kebun": core.COMPANIES[a["source_company_id"]].short_name
+                    if a["source_company_id"] in core.COMPANIES else a["source_company_id"],
+                    "Tujuan": core.COMPANIES[a["target_company_id"]].short_name
+                    if a["target_company_id"] in core.COMPANIES else a["target_company_id"],
+                    "Jalur": core.channel_label(a["channel"]),
+                    "Volume (kg)": a["qty_kg"],
+                }
+                for a in mc.get("allocations", [])
+            ]
+            if alloc_rows:
+                st.dataframe(pd.DataFrame(alloc_rows), hide_index=True)
+            splits = mc.get("split_orders", {})
+            multi_farm = splits.get("targets_supplied_by_multiple_farms", {})
+            if multi_farm:
+                st.caption(
+                    ":material/call_split: Split-order aktif: "
+                    + "; ".join(
+                        f"**{core.COMPANIES[t].short_name if t in core.COMPANIES else t}** dipasok oleh "
+                        + " + ".join(core.COMPANIES[s].short_name if s in core.COMPANIES else s for s in srcs)
+                        for t, srcs in multi_farm.items()
+                    )
+                )
+
 
 # ---------------------------------------------------------------------------
 # Enterprise overview (one per partner role)
@@ -193,8 +250,46 @@ def _enterprise_attention(ent: str, state: Dict[str, Any]) -> List[tuple]:
 def enterprise_overview(ent: str) -> None:
     state = ui.require_cycle()
     base = core.get_baseline()
+    comp = core.company()
     ui.welcome_card()
-    ui.hitl_notice(state)
+
+    # Per-company HITL approval card when this tenant has a pending decision
+    c_approvals = state.get("company_hitl_approvals", {})
+    my_hitl = c_approvals.get(comp.company_id)
+    if my_hitl and my_hitl.get("status") == "PENDING_APPROVAL":
+        with st.container(border=True):
+            st.markdown(f":orange[:material/pending_actions:] **Persetujuan dibutuhkan untuk {comp.display_name}**")
+            st.write(my_hitl.get("reason", "Rencana penyesuaian berdampak pada kapasitas perusahaan Anda."))
+            note = st.text_input("Catatan persetujuan perusahaan", key=f"note_hitl_{comp.company_id}",
+                                 placeholder="Contoh: Kapasitas siap, disetujui manajer operasional.")
+            with st.container(horizontal=True):
+                if st.button("Setujui untuk perusahaan ini", type="primary", icon=":material/check:", key=f"ok_hitl_{comp.company_id}"):
+                    ok, res = core.api_call(
+                        "POST", f"/api/v1/orchestrator/hitl/{state['cycle_id']}/approve", token=core.token(),
+                        params={"operator_name": comp.email, "note": note or f"Disetujui oleh {comp.display_name}", "company_id": comp.company_id},
+                    )
+                    if ok:
+                        state["company_hitl_approvals"] = res.get("company_hitl_approvals", state.get("company_hitl_approvals", {}))
+                        state["hitl_status"] = res.get("hitl_status", state["hitl_status"])
+                        st.session_state["_toast"] = (f"Keputusan disetujui untuk {comp.display_name}.", ":material/check_circle:")
+                        st.rerun()
+                    else:
+                        st.error(res)
+                if st.button("Tolak", icon=":material/close:", key=f"rej_hitl_{comp.company_id}"):
+                    ok, res = core.api_call(
+                        "POST", f"/api/v1/orchestrator/hitl/{state['cycle_id']}/reject", token=core.token(),
+                        params={"operator_name": comp.email, "note": note or f"Ditolak oleh {comp.display_name}", "company_id": comp.company_id},
+                    )
+                    if ok:
+                        state["company_hitl_approvals"] = res.get("company_hitl_approvals", state.get("company_hitl_approvals", {}))
+                        state["hitl_status"] = res.get("hitl_status", state["hitl_status"])
+                        st.session_state["_toast"] = (f"Keputusan ditolak oleh {comp.display_name}.", ":material/cancel:")
+                        st.rerun()
+                    else:
+                        st.error(res)
+    else:
+        ui.hitl_notice(state)
+
     _enterprise_kpis(ent, state, base)
 
     ui.section("Perlu perhatian", icon=":material/notifications:")
@@ -202,6 +297,30 @@ def enterprise_overview(ent: str) -> None:
 
     ui.section("Status mitra", "Posisi Anda dalam rantai pasok tomat.")
     ui.partner_strip(state, highlight=ent)
+
+    mc = state.get("multi_company_plan") or {}
+    my_allocs = [
+        a for a in mc.get("allocations", [])
+        if a.get("source_company_id") == comp.company_id or a.get("target_company_id") == comp.company_id
+    ]
+    if my_allocs:
+        ui.section(
+            f"Alokasi siklus untuk {comp.display_name}",
+            f"Hanya menampilkan alokasi milik perusahaan ini (Port :{comp.service_port}); transaksi kompetitor tidak ditampilkan.",
+            icon=":material/inventory_2:",
+        )
+        st.dataframe(pd.DataFrame([
+            {
+                "Lot": a["lot_id"],
+                "Asal": core.COMPANIES[a["source_company_id"]].short_name
+                if a["source_company_id"] in core.COMPANIES else a["source_company_id"],
+                "Tujuan": core.COMPANIES[a["target_company_id"]].short_name
+                if a["target_company_id"] in core.COMPANIES else a["target_company_id"],
+                "Jalur": core.channel_label(a["channel"]),
+                "Volume (kg)": a["qty_kg"],
+            }
+            for a in my_allocs
+        ]), hide_index=True)
 
     with st.expander("Ringkasan siklus", icon=":material/summarize:"):
         st.write(core.plain_briefing(state))
@@ -279,7 +398,22 @@ def approvals() -> None:
                 ui.comparison_chart(base, state)
 
         with st.container(border=True):
-            st.markdown("**Keputusan Anda**")
+            st.markdown("**Persetujuan per perusahaan terdampak**")
+            c_approvals = state.get("company_hitl_approvals", {})
+            if c_approvals:
+                st.dataframe(pd.DataFrame([
+                    {
+                        "Perusahaan": item["company_name"],
+                        "Jenis": ui.ENTERPRISE_NAMES.get(item["enterprise_type"], (item["enterprise_type"],))[0],
+                        "Port": f":{item['service_port']}",
+                        "Alasan": item["reason"],
+                        "Status": core.HITL_STATUS.get(item["status"], (item["status"],))[0],
+                    }
+                    for item in c_approvals.values()
+                ]), hide_index=True)
+
+        with st.container(border=True):
+            st.markdown("**Keputusan Anda (Persetujuan Global)**")
             note = st.text_area("Catatan untuk log audit", placeholder="Contoh: Disetujui, suhu armada sudah dicek 7–12 °C.",
                                 height=80)
             with st.container(horizontal=True):
@@ -326,32 +460,53 @@ DATA_CATALOG = [
 
 def data_page() -> None:
     mine = core.role_key()
+    my_cid = core.company_id()
     catalog = sorted(DATA_CATALOG, key=lambda x: (x[0] != mine,))
-    st.caption("Data diambil melalui server. Kolom rahasia milik mitra lain otomatis disembunyikan sesuai hak akses Anda.")
+    st.caption("Data diambil langsung dari port service enterprise terkait. Kolom rahasia & data perusahaan kompetitor "
+               "otomatis disembunyikan/diblokir di server.")
 
     with st.container(horizontal=True, vertical_alignment="bottom"):
-        sel = st.selectbox("Tabel", catalog, format_func=lambda x: f"{ui.ENTERPRISE_NAMES[x[0]][0]} — {x[2]}",
+        sel = st.selectbox("Tabel", catalog, format_func=lambda x: f"{ui.ENTERPRISE_NAMES[x[0]][0]} (:{core.ENTERPRISE_PORTS[x[0]]}) — {x[2]}",
                            width=420)
-        q = st.text_input("Cari", placeholder="Lot, blok, grade…", width=260)
-        limit = st.selectbox("Tampilkan", [25, 50, 100, 300], index=1, width=120)
+        ent, table, label = sel
+        selected_cid: Optional[str] = None
+        if mine == "global":
+            tier_comps = core.companies_for_role(ent)
+            opts = [None] + [c.company_id for c in tier_comps]
+            selected_cid = st.selectbox(
+                "Perusahaan",
+                opts,
+                format_func=lambda cid: "Semua perusahaan" if cid is None else core.COMPANIES[cid].display_name,
+                width=230,
+            )
+        elif mine == ent:
+            selected_cid = my_cid
+        q = st.text_input("Cari", placeholder="Lot, blok, grade…", width=220)
+        limit = st.selectbox("Tampilkan", [25, 50, 100, 300], index=1, width=110)
 
-    ent, table, label = sel
+    params: Dict[str, Any] = {"search": q, "limit": limit}
+    if selected_cid:
+        params["company_id"] = selected_cid
     ok, data = core.api_call("GET", f"/api/v1/data-explorer/{ent}/{table}", token=core.token(),
-                             params={"search": q, "limit": limit})
+                             params=params)
     if not ok:
         st.error(data, icon=":material/error:")
         return
 
     redacted = data["redacted_columns"]
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.caption(f"Menampilkan {fmt_num(len(data['records']))} dari {fmt_num(data['matched_rows'])} baris yang cocok "
-                   f"(total {fmt_num(data['total_rows'])}).")
+        cid_label = (
+            core.COMPANIES[data["company_id"]].display_name
+            if data.get("company_id") in core.COMPANIES else "Semua perusahaan"
+        )
+        st.caption(f"Port `:{core.ENTERPRISE_PORTS[ent]}` · Tenant: **{cid_label}** · Menampilkan {fmt_num(len(data['records']))} "
+                   f"dari {fmt_num(data['matched_rows'])} baris (total {fmt_num(data['total_rows'])}).")
         if redacted:
             st.badge(f"{len(redacted)} kolom disembunyikan", color="orange", icon=":material/lock:",
                      help=f"Kolom rahasia: {', '.join(core.column_label(c) for c in redacted)}. "
-                          "Hanya pemilik data yang dapat melihatnya.")
+                          "Hanya pemilik perusahaan yang dapat melihatnya.")
         else:
-            st.badge("Akses penuh", color="green", icon=":material/lock_open:")
+            st.badge("Akses penuh perusahaan", color="green", icon=":material/lock_open:")
 
     df = pd.DataFrame(data["records"])
     if df.empty:

@@ -86,6 +86,7 @@ class HarvestBatch(BaseModel):
     harvest_date: str = "2026-11-20"
     defect_ratio: float = 0.03
     cnn_confidence: float = 0.94
+    company_id: str = "agrofarm_lembang"
 
 
 class DisruptionEvent(BaseModel):

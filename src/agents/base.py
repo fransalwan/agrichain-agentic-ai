@@ -1,7 +1,7 @@
 """Base Enterprise Agent with Tool Invocation & Data Sovereignty Firewall."""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from config.settings import AGENT_MODEL_PROFILES
 from src.llm.router import HeterogeneousLLMRouter
@@ -10,8 +10,9 @@ from src.protocols.security import sanitize_outbound_payload
 
 
 class BaseEnterpriseAgent:
-    def __init__(self, agent_id: str, router: HeterogeneousLLMRouter):
+    def __init__(self, agent_id: str, router: HeterogeneousLLMRouter, company_id: Optional[str] = None):
         self.agent_id = agent_id
+        self.company_id = company_id
         self.profile = AGENT_MODEL_PROFILES[agent_id]
         self.enterprise = self.profile.enterprise
         self.router = router

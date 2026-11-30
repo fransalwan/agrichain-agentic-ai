@@ -27,8 +27,9 @@ from src.models.agrofarm_rf import AgroFarmYieldModel
 from src.models.coldchain_iforest_cvrp import ColdChainMonitoringAndRouting
 from src.models.freshfood_cnn import FreshFoodVisualGradingModel
 from src.models.koperasi_lgbm import KoperasiPriceModel
-from src.models.milp_fefo import solve_milp_fefo
+from src.models.milp_fefo import solve_milp_fefo, solve_multi_company_milp_fefo
 from src.models.supermart_xgb import SuperMartDemandModel
+from src.protocols.company_registry import COMPANIES, list_companies
 from src.protocols.fipa_epcis import A2AMessage, FIPAPerformative, HarvestBatch, now_wib_iso
 from src.protocols.security import ImmutableAuditTrail, detect_privacy_leak
 
@@ -82,6 +83,8 @@ class EcosystemState(TypedDict, total=False):
     privacy_leaks_detected: int
     constraint_violations: int
     enterprise_profits_rp: Dict[str, float]
+    multi_company_plan: Dict[str, Any]
+    company_hitl_approvals: Dict[str, Dict[str, Any]]
     global_kpis: Dict[str, Any]
     cycle_start_perf: float
 
@@ -261,14 +264,166 @@ class AgriChainOrchestrator:
         self.rng = np.random.default_rng(seed)
         self.audit = ImmutableAuditTrail(RESULTS_DIR / "audit_trail.jsonl")
 
-        # Load trained local ML models
-        self.agrofarm = AgroFarmAgent(self.router, AgroFarmYieldModel.load())
-        self.koperasi = KoperasiAgent(self.router, KoperasiPriceModel.load())
-        self.freshfood = FreshFoodAgent(self.router, FreshFoodVisualGradingModel.load())
-        self.coldchain = ColdChainAgent(self.router, ColdChainMonitoringAndRouting.load())
-        self.supermart = SuperMartAgent(self.router, SuperMartDemandModel.load())
+        # Load trained local ML models (shared across company instances within each enterprise tier)
+        af_model = AgroFarmYieldModel.load()
+        kp_model = KoperasiPriceModel.load()
+        ff_model = FreshFoodVisualGradingModel.load()
+        cc_model = ColdChainMonitoringAndRouting.load()
+        sm_model = SuperMartDemandModel.load()
+
+        # Primary tier agents (100% backward compatible)
+        self.agrofarm = AgroFarmAgent(self.router, af_model, company_id="agrofarm_lembang")
+        self.koperasi = KoperasiAgent(self.router, kp_model, company_id="koperasi_tani_barat")
+        self.freshfood = FreshFoodAgent(self.router, ff_model, company_id="freshfood_bdg")
+        self.coldchain = ColdChainAgent(self.router, cc_model, company_id="coldchain_prima")
+        self.supermart = SuperMartAgent(self.router, sm_model, company_id="supermart_jkt")
+
+        # Per-company agent instances across all registered partner companies
+        self.company_agents: Dict[str, Any] = {
+            "agrofarm_lembang": self.agrofarm,
+            "koperasi_tani_barat": self.koperasi,
+            "freshfood_bdg": self.freshfood,
+            "coldchain_prima": self.coldchain,
+            "supermart_jkt": self.supermart,
+        }
+        factory_map = {
+            "agrofarm": (AgroFarmAgent, af_model),
+            "koperasi": (KoperasiAgent, kp_model),
+            "freshfood": (FreshFoodAgent, ff_model),
+            "coldchain": (ColdChainAgent, cc_model),
+            "supermart": (SuperMartAgent, sm_model),
+        }
+        for comp in list_companies():
+            if comp.company_id not in self.company_agents:
+                cls, mdl = factory_map[comp.enterprise_type]
+                self.company_agents[comp.company_id] = cls(self.router, mdl, company_id=comp.company_id)
 
         self.graph = self._build_langgraph()
+
+    def _build_multi_company_plan(self, state: EcosystemState) -> tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+        """Compute multi-supplier / multi-destination split-order plan across all 10 partner companies."""
+        trig = state.get("trigger_mode", "NORMAL")
+        failed = set(state.get("failed_food_safety_lots", []))
+        if trig == "FOOD_SAFETY_FAIL" and not failed:
+            failed = {"H003"}
+
+        # Combine primary farm (AgroFarm Lembang) + secondary farm (AgroFarm Garut) batches
+        batches: List[HarvestBatch] = [HarvestBatch(**{**b, "company_id": b.get("company_id", "agrofarm_lembang")}) for b in state["batches"]]
+        garut_batches = [
+            HarvestBatch(
+                lot_id="G001",
+                company_id="agrofarm_garut",
+                qty_kg=1400.0,
+                grade="A",
+                shelf_life_days=5,
+                ask_price_rp=9800.0,
+                food_safety_approved="G001" not in failed,
+            ),
+            HarvestBatch(
+                lot_id="G002",
+                company_id="agrofarm_garut",
+                qty_kg=1200.0,
+                grade="B",
+                shelf_life_days=3,
+                ask_price_rp=6800.0,
+                food_safety_approved="G002" not in failed,
+            ),
+        ]
+        batches.extend(garut_batches)
+
+        sm_demands = {
+            "supermart_jkt": float(state["demand_supermart_kg"]),
+            "supermart_bdg": 1800.0 if trig in ("DEMAND_SURGE", "COMPOUND") else 1400.0,
+        }
+        ff_reg = {
+            "freshfood_bdg": float(COMPANIES["freshfood_bdg"].capacity_kg),
+            "freshfood_sby": float(COMPANIES["freshfood_sby"].capacity_kg),
+        }
+        ff_ot = {
+            "freshfood_bdg": float(COMPANIES["freshfood_bdg"].overtime_capacity_kg),
+            "freshfood_sby": float(COMPANIES["freshfood_sby"].overtime_capacity_kg),
+        }
+        cc_caps = {
+            "coldchain_prima": float(state["cold_storage_cap_kg"]),
+            "coldchain_segar": float(COMPANIES["coldchain_segar"].capacity_kg),
+        }
+
+        mc_milp = solve_multi_company_milp_fefo(
+            batches=batches,
+            supermart_demands=sm_demands,
+            freshfood_reg_caps=ff_reg,
+            freshfood_ot_caps=ff_ot,
+            cold_storage_caps=cc_caps,
+            cap_3pl_kg=state.get("cap_3pl_kg", 0.0),
+            cap_alt_buyer_kg=state.get("cap_alt_buyer_kg", 0.0),
+            allow_grade_b_to_supermart=state.get("allow_grade_b_to_supermart", False),
+            allow_overtime=state.get("allow_overtime", True),
+            allow_3pl=state.get("allow_3pl", False),
+        )
+
+        # Build per-company summary table
+        company_summaries: List[Dict[str, Any]] = []
+        for comp in list_companies():
+            cid = comp.company_id
+            vol = mc_milp["company_volumes_kg"].get(cid, 0.0)
+            if comp.enterprise_type == "koperasi":
+                # Koperasi aggregates regional farm supply
+                vol = mc_milp["company_volumes_kg"].get("agrofarm_lembang", 0.0) if cid == "koperasi_tani_barat" else mc_milp["company_volumes_kg"].get("agrofarm_garut", 0.0)
+            company_summaries.append({
+                "company_id": cid,
+                "display_name": comp.display_name,
+                "enterprise_type": comp.enterprise_type,
+                "location": comp.location,
+                "service_port": comp.service_port,
+                "capacity_kg": comp.capacity_kg or comp.demand_daily_kg,
+                "allocated_volume_kg": round(vol, 1),
+            })
+
+        # Build per-company HITL approval items for impacted tenants
+        company_hitl: Dict[str, Dict[str, Any]] = {}
+        if state.get("hitl_required"):
+            impacted: List[tuple[str, str]] = []
+            if state.get("capacity_drop_pct", 0) >= settings.hitl_capacity_drop_pct:
+                impacted.append(("coldchain_prima", "Kapasitas gudang dingin turun drastis; alihkan sebagian ke ColdChain Nusantara / lembur."))
+                impacted.append(("freshfood_bdg", "Persetujuan aktivasi shift lembur produksi & sinkronisasi dok bongkar."))
+            if trig == "EXTREME_RAIN":
+                impacted.append(("agrofarm_lembang", "Percepatan jadwal panen 2 hari di blok BLK-11 akibat hujan ekstrem."))
+            if trig in ("DEMAND_SURGE", "COMPOUND"):
+                impacted.append(("supermart_jkt", "Persetujuan substitusi Grade B <= 30% & split supply lintas kebun."))
+            if trig == "FOOD_SAFETY_FAIL" or failed:
+                impacted.append(("freshfood_bdg", f"Konfirmasi blokir keamanan pangan & alih kompos untuk lot {sorted(failed)}."))
+            if state.get("deadlock_occurred"):
+                impacted.append(("koperasi_tani_barat", "Eskalasi negosiasi buntu setelah 3 putaran Contract Net."))
+            if not impacted:
+                impacted.append(("agrofarm_lembang", "Konfirmasi rencana alokasi lintas mitra."))
+
+            seen: set[str] = set()
+            for cid, reason in impacted:
+                if cid in seen:
+                    continue
+                seen.add(cid)
+                comp = COMPANIES[cid]
+                company_hitl[cid] = {
+                    "company_id": cid,
+                    "company_name": comp.display_name,
+                    "enterprise_type": comp.enterprise_type,
+                    "service_port": comp.service_port,
+                    "reason": reason,
+                    "status": state.get("hitl_status", "PENDING_APPROVAL"),
+                }
+
+        plan = {
+            "total_companies": len(list_companies()),
+            "solver_status": mc_milp["solver_status"],
+            "total_supply_kg": mc_milp["total_supply_kg"],
+            "food_loss_rate_pct": mc_milp["food_loss_rate_pct"],
+            "order_fulfillment_rate_pct": mc_milp["order_fulfillment_rate_pct"],
+            "net_ecosystem_profit_rp": mc_milp["net_ecosystem_profit_rp"],
+            "allocations": mc_milp["allocations"],
+            "split_orders": mc_milp["split_orders"],
+            "company_summaries": company_summaries,
+        }
+        return plan, company_hitl
 
     def _record_msg(self, state: EcosystemState, msg: A2AMessage) -> None:
         leaks = detect_privacy_leak(msg.payload)
@@ -850,6 +1005,9 @@ class AgriChainOrchestrator:
 
         state["agent_statuses"] = agent_statuses
         state["enterprise_profits_rp"] = profits
+        mc_plan, company_hitl = self._build_multi_company_plan(state)
+        state["multi_company_plan"] = mc_plan
+        state["company_hitl_approvals"] = company_hitl
         state["global_kpis"] = {
             "food_loss_rate_pct": milp["food_loss_rate_pct"],
             "order_fulfillment_rate_pct": milp["order_fulfillment_rate_pct"],

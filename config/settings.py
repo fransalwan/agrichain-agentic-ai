@@ -184,5 +184,24 @@ class Settings(BaseSettings):
     data_stale_threshold_minutes: int = 15
     api_base_url: str = "http://127.0.0.1:8000"
 
+    # Option 2 Multi-Enterprise Decoupled Service URLs (Ports 8000-8005)
+    orchestrator_api_url: str = "http://127.0.0.1:8000"
+    agrofarm_api_url: str = "http://127.0.0.1:8001"
+    koperasi_api_url: str = "http://127.0.0.1:8002"
+    freshfood_api_url: str = "http://127.0.0.1:8003"
+    coldchain_api_url: str = "http://127.0.0.1:8004"
+    supermart_api_url: str = "http://127.0.0.1:8005"
+
+    def service_url_map(self) -> Dict[str, str]:
+        return {
+            "global": self.orchestrator_api_url.rstrip("/"),
+            "orchestrator": self.orchestrator_api_url.rstrip("/"),
+            "agrofarm": self.agrofarm_api_url.rstrip("/"),
+            "koperasi": self.koperasi_api_url.rstrip("/"),
+            "freshfood": self.freshfood_api_url.rstrip("/"),
+            "coldchain": self.coldchain_api_url.rstrip("/"),
+            "supermart": self.supermart_api_url.rstrip("/"),
+        }
+
 
 settings = Settings()

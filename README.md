@@ -1,16 +1,17 @@
-# 🍅 agrichain-agentic-ai (v2.2 — Selective-LLM Hybrid)
+# 🍅 agrichain-agentic-ai (v2.3 — Multi-Company & Port `8000–8005` + Selective-LLM Hybrid)
 
-**Smart Agriculture & Food Supply Chain — *Heterogeneous Multi-Enterprise Agentic AI Ecosystem* (3 Cognitive LLM Agents + 3 Deterministic ML/Optimization Agents) untuk Optimasi Produksi Pertanian, Distribusi Pangan, Negosiasi Lintas Perusahaan, dan *Adaptive Replanning***
+**Smart Agriculture & Food Supply Chain — *Heterogeneous Multi-Enterprise & Multi-Company Agentic AI Ecosystem* (10 Partner Companies across 5 Enterprise Tiers · 6 Decoupled FastAPI Ports `8000–8005` · 3 Cognitive LLM Agents + 3 Deterministic ML/Optimization Agents)**
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph%20StateGraph-1F4E79)
 ![Optimization](https://img.shields.io/badge/Optimization-PuLP%20MILP--FEFO%20%2B%20OR--Tools%20VRPTW-2B6CB0)
-![Tests](https://img.shields.io/badge/Pytest-15%2F15%20Passed-2E7D32)
+![Tests](https://img.shields.io/badge/Pytest-20%2F20%20Passed-2E7D32)
+![Ports](https://img.shields.io/badge/Services-6%20Ports%20(8000--8005)-0F766E)
 ![Standards](https://img.shields.io/badge/Standards-A2A%20%7C%20FIPA--ACL%20%7C%20GS1%20EPCIS%202.0%20%7C%20NIST%20AI%20RMF%201.0-0F766E)
 
 > **Program Studi:** Magister Kecerdasan Artifisial  
 > **Mata Kuliah:** Agent Enterprise  
-> **Laporan Lengkap v2.2 (Bab 1–11, 54 Halaman):** [`Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.pdf`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.pdf) · [`DOCX`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.docx) · [`Markdown`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.md)  
+> **Laporan Lengkap v2.3 (Bab 1–11 + Q&A):** [`Markdown (v2.3 Terbaru)`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.md) · [`PDF`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.pdf) · [`DOCX`](./Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.docx)  
 > **Slide Presentasi Kelompok (14 Slide, 4 Presenter):** [`Presentasi_AgriChain_Agentic_AI_v2.1.pptx`](./Presentasi_AgriChain_Agentic_AI_v2.1.pptx) · [`PDF`](./Presentasi_AgriChain_Agentic_AI_v2.1.pdf)
 
 ---
@@ -26,11 +27,27 @@
 
 ---
 
-## Ringkasan Proyek & Arsitektur Selective-LLM Hybrid (v2.2)
+## Ringkasan Proyek & Arsitektur v2.3 (Multi-Company · Port `8000–8005` · Selective-LLM Hybrid)
 
-`agrichain-agentic-ai` mengoordinasikan **5 perusahaan independen** (*AgroFarm, Koperasi Tani, FreshFood Processing, ColdChain Logistics, SuperMart*) melalui **Global Agentic Control Center** menggunakan **6 agen otonom** berarsitektur **Selective 3-LLM Hybrid** — **LLM hanya diterapkan pada 3 agen kognitif** yang membutuhkan negosiasi strategis, sintesis multimodal, atau orkestrasi lintas enterprise (**Koperasi Tani**, **FreshFood Processing**, dan **Global Control Center**), sedangkan 3 agen operasional berjalur kritis deterministik (**AgroFarm**, **ColdChain Logistics**, dan **SuperMart**) dieksekusi murni sebagai **Deterministic ML + Rule/Optimization Engine (`0 token LLM`, `~8–14 ms`, bebas halusinasi)** dengan prinsip **Zero-Direct-DB-Access (*Data Sovereignty*)**.
+`agrichain-agentic-ai` mengoordinasikan **5 jenis enterprise dengan banyak perusahaan mitra independen per jenis (10 perusahaan terdaftar + 1 Pusat Kendali Global)** menggunakan **6 service FastAPI independen (Opsi 2: port `8000–8005`)** dan **6 agen otonom** berarsitektur **Selective 3-LLM Hybrid** — **LLM hanya diterapkan pada 3 agen kognitif** (**Koperasi Tani**, **FreshFood Processing**, dan **Global Control Center**), sedangkan 3 agen operasional berjalur kritis deterministik (**AgroFarm**, **ColdChain Logistics**, dan **SuperMart**) dieksekusi murni sebagai **Deterministic ML + Rule/Optimization Engine (`0 token LLM`, `~8–14 ms`, bebas halusinasi)** dengan prinsip **Zero-Direct-DB-Access (*Data Sovereignty*)** dan isolasi lintas perusahaan kompetitor (`403 Forbidden`).
 
-### Peningkatan Utama Versi 2.0 → 2.1
+### Peningkatan Terbaru v2.3 (Multi-Company & Pemisahan Port Opsi 2)
+1. **Pemisahan `enterprise_type` vs `company_id` (`src/protocols/company_registry.py`):** Setiap jenis enterprise kini menampung banyak perusahaan independen dengan kapasitas, lokasi, harga privat, armada/PO, dan token `X-Scoped-Token` terpisah (**10 perusahaan mitra + 1 global orchestrator**).
+2. **Pemisahan Port Per Jenis Enterprise (Opsi 2 — `8000–8005`):** Layanan API dipecah menjadi **6 FastAPI entrypoint independen** (plus agregator kompatibel `src/api/main.py`):
+
+| Service | Port API | Entrypoint | Perusahaan Terdaftar (`company_id`) | Basis Data |
+| :--- | :---: | :--- | :--- | :--- |
+| **Orchestrator & Registry** | `8000` | `src.api.orchestrator_app:app` | `agrichain_global` (*Pusat Kendali AgriChain*) | Redis (`6379`) + SHA-256 Audit |
+| **AgroFarm Service** | `8001` | `src.api.agrofarm_app:app` | `agrofarm_lembang` (`BLK-*`), `agrofarm_garut` (`GRT-*`) | PostgreSQL (`5432`) + `company_id` |
+| **Koperasi Service** | `8002` | `src.api.koperasi_app:app` | `koperasi_tani_barat` (*Priangan*), `koperasi_tani_timur` (*Merapi*) | MySQL (`3306`) + `company_id` |
+| **FreshFood Service** | `8003` | `src.api.freshfood_app:app` | `freshfood_bdg` (2.000+500 kg), `freshfood_sby` (1.500+400 kg) | MongoDB (`27017`) + `company_id` |
+| **ColdChain Service** | `8004` | `src.api.coldchain_app:app` | `coldchain_prima` (`V001–V004`), `coldchain_segar` (*Nusantara*, `N001–N003`) | TimescaleDB (`5433`) + `company_id` |
+| **SuperMart Service** | `8005` | `src.api.supermart_app:app` | `supermart_jkt` (Jabodetabek), `supermart_bdg` (Bandung Raya) | MySQL (`3307`) + `company_id` |
+
+3. **Isolasi Lintas Kompetitor (`403 Forbidden`), Multi-Supplier Split Order & HITL per Perusahaan:** Permintaan satu perusahaan untuk membaca/mengubah data kompetitor di tier yang sama ditolak di server (`403`); solver `solve_multi_company_milp_fefo` mendukung *split order* lintas kebun & pabrik; serta eskalasi HITL menghasilkan item persetujuan spesifik per `company_id` terdampak.
+4. **Stakeholder Portal Multi-Perusahaan (`src/portal/app.py`, Streamlit `1.67.0`):** Dilengkapi dialog pemilihan perusahaan saat mengklik diagram alur, tab **Akses Langsung per Perusahaan**, dropdown ***Company Switcher*** di sidebar, pemilih perusahaan per tier di menu *Operasional Mitra* (Global), serta routing otomatis ke port `8000–8005`.
+
+### Peningkatan Sebelumnya Versi 2.0 → 2.2
 1. **Pilar 1 — Arsitektur, Kontrak Data & *Server-Side RBAC*:** Standarisasi suhu aman tomat **`7,0–12,0°C`** lintas modul, pelacakan *canonical cross-enterprise lineage* (`block_id → lot_id → qc_doc_id → shipment_id → trip_id → vehicle_id → po_ref`), redaksi data privat di **server FastAPI** berbasis header `X-Scoped-Token`, serta rantai audit kriptografi **SHA-256** (*concurrency-safe*).
 2. **Pilar 2 — Pendalaman AI Lokal (`AGT-01` AgroFarm v2 & `AGT-04` ColdChain v2):**
    - **AgroFarm v2 (`rf-v2.0`):** Random Forest 250 pohon + fitur **NDVI** + **80% Quantile Prediction Interval (`p10–p90`)** + *Feature Importance* + pembanding *baseline* (*Hist Mean* & *Linear Reg*) + *Crop Monitoring Deviation Engine* (**14 hari ± 2σ**) + *Sensor Outage Safety Fallback* (offline ≥ 3 hari → `FALLBACK_HISTORICAL_MEAN`) + skenario **`EXTREME_RAIN`** (jendela panen maju `-2 hari`).
@@ -122,21 +139,37 @@ Proyek ini sudah dilengkapi konfigurasi siap pakai di [`.vscode/launch.json`](./
      ```bash
      pip install -r requirements.txt
      ```
-4. **Jalankan Server dengan 1 Klik via *Run & Debug* (`Ctrl + Shift + D`):**
-   - Jalankan **`AgriChain: FastAPI Gateway (Port 8000)`** terlebih dahulu (`F5`) → Swagger UI aktif di `http://127.0.0.1:8000/docs`.
-   - Jalankan **`AgriChain: Streamlit Control Center (Port 8501)`** (`F5`) → Dashboard v2.1 terhubung penuh ke FastAPI di `http://127.0.0.1:8501`.
-   - *(Opsional via Terminal Split)*:
+4. **Jalankan Server Multi-Port Opsi 2 (`8000–8005`) + Stakeholder Portal (`8501`):**
+   - **Cara 1 — Skrip Otomatis 1 Perintah (Direkomendasikan):**
+     ```powershell
+     # Windows PowerShell (menyalakan port 8000-8005 + Streamlit Portal di :8501)
+     .\deploy\start_local.ps1
+     ```
      ```bash
-     # Terminal 1 — FastAPI Multi-Enterprise Gateway v2.1 (20 Endpoint)
-     python -m uvicorn src.api.main:app --reload --port 8000
+     # Linux / macOS / Docker (menyalakan port 8000-8005 + Portal)
+     bash deploy/start.sh
+     ```
+   - **Cara 2 — Menjalankan Masing-Masing Port Secara Manual:**
+     ```bash
+     python -m uvicorn src.api.orchestrator_app:app --port 8000
+     python -m uvicorn src.api.agrofarm_app:app     --port 8001
+     python -m uvicorn src.api.koperasi_app:app     --port 8002
+     python -m uvicorn src.api.freshfood_app:app    --port 8003
+     python -m uvicorn src.api.coldchain_app:app    --port 8004
+     python -m uvicorn src.api.supermart_app:app    --port 8005
 
-     # Terminal 2 — Streamlit Demo-Ready Role-Adaptive Cockpit v2.1
-     python -m streamlit run src/dashboard/app.py --server.port 8501
+     # Stakeholder Portal Multi-Perusahaan (otomatis routing ke port 8000-8005)
+     python -m streamlit run src/portal/app.py --server.port 8501
+     ```
+   - **Cara 3 — Mode Ringkas 1-Port Gateway (kompatibel VS Code `F5`):**
+     ```bash
+     python -m uvicorn src.api.main:app --reload --port 8000
+     python -m streamlit run src/portal/app.py --server.port 8501
      ```
 5. **Jalankan Pengujian & Reproduksi Eksperimen:**
    ```bash
-   # Pengujian otomatis (15/15 unit + closed-loop parity + selective 3-LLM + free-tier live routing + server-side RBAC + FastAPI tests)
-   pytest tests/test_ecosystem.py -v
+   # Pengujian otomatis penuh (20/20 PASSED: 15 ekosistem inti + 5 multi-company & isolasi 6 port 8000-8005)
+   pytest tests/test_ecosystem.py tests/test_multi_company.py -v
 
    # Verifikasi koneksi 3-LLM eksternal gratis (Groq + Google Gemini + fallback lintas provider)
    python src/llm/test_free_llms.py
@@ -176,30 +209,28 @@ Dashboard dilengkapi **`🎬 Mode Presentasi (1-Klik Storyboard)`** di baris pal
 
 ---
 
-## *Endpoint* FastAPI Multi-Enterprise Gateway v2.1 (`src/api/main.py` — 20 Endpoint)
+## *Endpoint* FastAPI Multi-Enterprise & Multi-Company Services v2.3 (`8000–8005` & `src/api/main.py`)
 
-| Method | Endpoint | Fungsi |
-| :---: | :--- | :--- |
-| `GET` | `/api/v1/health` | Status layanan, SOP suhu tomat (`7,0–12,0°C`), jumlah agen (6), & validasi SHA-256 |
-| `GET` | `/.well-known/agent.json` | A2A *Agent Discovery Cards* seluruh 6 agen heterogen |
-| `GET` | `/api/v1/enterprises/{enterprise_id}/status` | Status *local microservice*, DB lokal, metrik ML aktual, & field privat yang dilindungi |
-| `GET` | `/api/v1/agrofarm/monitoring` | Evaluasi deviasi 14 hari ± 2σ per blok lahan + deteksi *stale sensor* |
-| `POST` | `/api/v1/agrofarm/predict` | Prediksi panen RF + NDVI + 80% Quantile PI + jendela panen & *Feature Importance* |
-| `POST` | `/api/v1/koperasi/price-forecast` | Prediksi harga pasar LightGBM + *Server-Side Floor Price Redaction* |
-| `POST` | `/api/v1/freshfood/qc-inspect` | Uji *Food Safety Hard-Block* + *QC Feedback → AgroFarm* + *Compost/Biogas Valorization* |
-| `POST` | `/api/v1/freshfood/schedule` | Penjadwalan lini FEFO + *Dynamic Receiving Dock Window* tersinkron ke ColdChain VRPTW |
-| `GET` / `POST` | `/api/v1/coldchain/fleet` | Master armada reefer & driver (CRUD berizin RBAC `coldchain`/`global` + SHA-256 audit) |
-| `GET` / `POST` | `/api/v1/coldchain/shipments` | Inbox permintaan pengiriman dengan validasi ketat `deadline > ready_time` & rentang suhu |
-| `POST` | `/api/v1/coldchain/vrptw` | Optimasi rute Google OR-Tools **VRPTW** (*Time Windows*) + pembandingan 4 skenario |
-| `POST` | `/api/v1/coldchain/eta` | Prediksi durasi perjalanan berbasis **XGBoost ETA Regressor** + *error band* |
-| `GET` | `/api/v1/supermart/forecast-7d` | *Rolling forecast* 7 hari XGBoost + *Flash-Promo Absorption* + *Server-Side Ceiling Redaction* |
-| `GET` / `POST` | `/api/v1/supermart/po` | Manajemen *Purchase Order* (validasi Grade C dilarang, sub Grade B ≤ 30%, ≤ *ceiling price*) |
-| `POST` | `/api/v1/supermart/goods-receipt-sla` | Verifikasi SLA kedatangan ColdChain (SOP `7,0–12,0°C` & ketepatan deadline dermaga) |
-| `GET` | `/api/v1/data-explorer/{enterprise_id}/{table_name}` | Query 5 DB lokal terisolasi dengan **Server-Side Privacy Redaction** (`X-Scoped-Token`) |
-| `POST` | `/api/v1/orchestrator/run-cycle` | 1 siklus LangGraph (8 skenario) + `lineage` + `vrptw_plan` + `freshfood_qc_feedback` + `supermart_horizon_7d` + `goods_receipt_sla` |
-| `POST` | `/api/v1/orchestrator/hitl/{cycle_id}/approve` | Persetujuan operator HITL (tercatat hash SHA-256 ke `audit_trail.jsonl`) |
-| `POST` | `/api/v1/orchestrator/hitl/{cycle_id}/reject` | Penolakan operator HITL dengan catatan audit SHA-256 |
-| `GET` | `/api/v1/audit/trail` | Mengambil catatan *hash-chained audit trail* terbaru + status verifikasi kriptografi |
+| Method | Port | Endpoint | Fungsi |
+| :---: | :---: | :--- | :--- |
+| `GET` | `8000–8005` | `/api/v1/health` | Status layanan per port, daftar `companies_served`, SOP suhu (`7,0–12,0°C`), & validasi SHA-256 |
+| `GET` | `8000` | `/api/v1/companies` | Direktori **Company Registry** seluruh 10 perusahaan mitra (dikelompokkan per tier & port) |
+| `GET` | `8000` | `/api/v1/services/health` | Pemeriksaan status live seluruh **6 service port (`8000–8005`)** secara serentak |
+| `GET` | `8000–8005` | `/.well-known/agent.json` | A2A *Agent Discovery Cards* dilengkapi port layanan & daftar perusahaan |
+| `GET` | `8000` | `/api/v1/enterprises/{enterprise_id}/status` | Status *local microservice*, daftar perusahaan di tier, DB lokal, & metrik ML aktual |
+| `GET` | `8001` | `/api/v1/agrofarm/monitoring` · `/companies` | Pemantauan 14 hari ± 2σ per `company_id` (`agrofarm_lembang` `BLK-*` vs `agrofarm_garut` `GRT-*`) |
+| `POST` | `8001` | `/api/v1/agrofarm/predict` | Prediksi panen RF + NDVI + 80% Quantile PI terisolasi per perusahaan kebun |
+| `POST` / `GET` | `8002` | `/api/v1/koperasi/price-forecast` · `/quotes` | Prediksi harga pasar LightGBM + *Server-Side Floor Price Redaction* per koperasi |
+| `POST` | `8003` | `/api/v1/freshfood/qc-inspect` | Uji *Food Safety Hard-Block* + *QC Feedback → AgroFarm* + *Valorization* per pabrik |
+| `POST` | `8003` | `/api/v1/freshfood/schedule` | Penjadwalan lini FEFO per pabrik (`freshfood_bdg` 2.000 kg vs `freshfood_sby` 1.500 kg) + *Dock Window* |
+| `GET` / `POST` | `8004` | `/api/v1/coldchain/fleet` · `/shipments` | Master armada & inbox kiriman terisolasi per `company_id` (`coldchain_prima` vs `coldchain_segar`) |
+| `POST` | `8004` | `/api/v1/coldchain/vrptw` · `/eta` | Optimasi rute OR-Tools **VRPTW** & **XGBoost ETA Regressor** per perusahaan logistik |
+| `GET` | `8005` | `/api/v1/supermart/forecast-7d` | *Rolling forecast* 7 hari XGBoost + *Server-Side Ceiling Redaction* per perusahaan ritel |
+| `GET` / `POST` | `8005` | `/api/v1/supermart/po` · `/goods-receipt-sla` | CRUD *Purchase Order* & verifikasi SLA suhu `7–12°C` terisolasi per `company_id` |
+| `GET` | `8000–8005` | `/api/v1/data-explorer/{enterprise_id}/{table_name}` | Query DB lokal multi-tenant dengan **Server-Side Redaction** & blokir lintas kompetitor (`403`) |
+| `POST` | `8000` | `/api/v1/orchestrator/run-cycle` | 1 siklus LangGraph + `multi_company_plan` (*split order*) + `company_hitl_approvals` + `lineage` |
+| `POST` | `8000` | `/api/v1/orchestrator/hitl/{cycle_id}/approve` · `/reject` | Persetujuan/penolakan HITL **Global maupun per `company_id`** (hash SHA-256) |
+| `GET` | `8000` | `/api/v1/audit/trail` | Mengambil catatan *hash-chained audit trail* terbaru + status verifikasi kriptografi |
 
 ---
 
@@ -208,25 +239,31 @@ Dashboard dilengkapi **`🎬 Mode Presentasi (1-Klik Storyboard)`** di baris pal
 ```text
 agrichain-agentic-ai/
 ├── .streamlit/
-│   └── config.toml                      # Tema Light Mode berkontras tinggi (WCAG AAA, navy #1F4E79)
+│   └── config.toml                      # Tema Light Mode berkontras tinggi
 ├── .vscode/
-│   ├── launch.json                      # 1-klik Run & Debug VS Code (FastAPI, Streamlit, Train, Experiments)
-│   └── tasks.json                       # Task otomatis VS Code (Install, Pytest, Servers)
-├── config/settings.py                   # Registri 3 LLM + 3 Non-LLM, provider gratis (Groq/Gemini/OpenRouter), SOP suhu 7–12°C, ambang HITL & deviasi 2σ
+│   ├── launch.json                      # Konfigurasi Run & Debug VS Code
+│   └── tasks.json                       # Task otomatis VS Code
+├── config/settings.py                   # Registri Selective 3-LLM + 3 Deterministic ML, URL 6 Port (8000-8005), SOP 7–12°C
+├── deploy/
+│   ├── start.sh                         # Launcher Linux/Docker untuk 6 port API (8000-8005) + Portal
+│   └── start_local.ps1                  # Launcher Windows PowerShell untuk 6 port API (8000-8005) + Portal (:8501)
 ├── src/
-│   ├── data/                            # Generator 19.575 rekaman + 3.000 citra RGB + Adapter 5 DB lokal
-│   ├── protocols/                       # A2A, FIPA-ACL, GS1 EPCIS 2.0, Server-Side RBAC Firewall, SHA-256 Audit
-│   ├── models/                          # 5 model ML v2.1 (RF+NDVI+PI80, LightGBM, CNN, IF+XGB-ETA+VRPTW, XGB 7d) + MILP-FEFO
+│   ├── data/                            # Generator 19.575 rekaman + 3.000 citra RGB + Adapter multi-tenant (`company_id`)
+│   ├── protocols/                       # CompanyRegistry (10 perusahaan), A2A/FIPA-ACL/EPCIS 2.0, RBAC Firewall, SHA-256 Audit
+│   ├── models/                          # 5 model ML + `solve_milp_fefo` & `solve_multi_company_milp_fefo` (split-order)
 │   ├── llm/                             # System Prompts (3 Agen LLM), Free-Tier Router (Groq/Gemini/OpenRouter), & test_free_llms.py
-│   ├── agents/                          # 5 Enterprise Agents + LangGraph Orchestrator v2.2 (Closed-Loop Lineage & Briefing)
-│   ├── api/main.py                      # FastAPI Decoupled Gateway v2.2 (20 Endpoint + Full 5-Enterprise Parity)
+│   ├── agents/                          # Base/Enterprise Agents (per `company_id`) + LangGraph Orchestrator v2.3
+│   ├── api/                             # 6 Service Opsi 2 (`orchestrator_app` :8000 .. `supermart_app` :8005), `common.py`, & `main.py`
+│   ├── portal/                          # Stakeholder Portal Multi-Perusahaan (Streamlit 1.67, Company Switcher, Routing 8000-8005)
 │   ├── experiments/run_experiments.py   # Benchmark 4 Kondisi x 30 siklus + 3 Ablasi + 3 Failure Cases
-│   └── dashboard/app.py                 # Streamlit Demo-Ready Role-Adaptive Light-Mode Cockpit v2.2 (6 Role Views)
-├── tests/test_ecosystem.py              # 15 Automated Unit, RBAC, Closed-Loop, Selective-LLM, Free-Tier Live & FastAPI Tests
-├── docs/screenshots/                    # 7 Screenshot aktual aplikasi v2.1 (Light Mode) & FastAPI Swagger UI
+│   └── dashboard/app.py                 # Cockpit presentasi v2.2 (legacy storyboard view)
+├── tests/
+│   ├── test_ecosystem.py                # 15 Automated Core Ecosystem, Closed-Loop, Selective-LLM & RBAC Tests
+│   └── test_multi_company.py            # 5 Automated Option-2 6-Port, Cross-Company Isolation (403), Split-Order & Per-Company HITL Tests
+├── docs/screenshots/                    # Screenshot aplikasi & FastAPI Swagger UI
 ├── data/                                # Dataset dummy tergenerasi & 5 database lokal terisolasi
-├── results/                             # Model terlatih (.pkl), metrik JSON, audit_trail.jsonl, & 3 grafik Bab 9
+├── results/                             # Model terlatih (.pkl), metrik JSON, audit_trail.jsonl, & grafik Bab 9
 ├── docker-compose.yml                   # Stack PostgreSQL 16, MySQL 8, MongoDB 7, TimescaleDB, Redis 7
-├── Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.{md,docx,pdf}    # Laporan Lengkap v2.2 (Bab 1–11, 54 halaman)
+├── Laporan_Bab1_11_Smart_Agriculture_Agentic_AI.{md,docx,pdf}    # Laporan Lengkap Bab 1–11 + Q&A (MD v2.3)
 └── Presentasi_AgriChain_Agentic_AI_v2.1.{pptx,pdf}               # Slide Presentasi Kelompok (14 slide, 4 presenter)
 ```

@@ -17,6 +17,16 @@ import httpx
 import streamlit as st
 
 from config.settings import settings
+from src.protocols.company_registry import (
+    COMPANIES,
+    CompanyProfile,
+    ENTERPRISE_PORTS,
+    all_service_urls,
+    get_company,
+    get_primary_company,
+    list_companies,
+    service_url_for_enterprise,
+)
 
 # ---------------------------------------------------------------------------
 # Roles (demo accounts — tokens are verified server-side by FastAPI)
@@ -345,9 +355,35 @@ def plain_briefing(state: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# API client
 # ---------------------------------------------------------------------------
-API_BASE = settings.api_base_url.rstrip("/")
+# API client (Option 2 Multi-Port Routing: 8000 Orchestrator, 8001-8005 Enterprises)
+# ---------------------------------------------------------------------------
+API_BASE = settings.orchestrator_api_url.rstrip("/")
+
+_PATH_SERVICE_PREFIXES: List[Tuple[str, str]] = [
+    ("/api/v1/agrofarm", "agrofarm"),
+    ("/api/v1/data-explorer/agrofarm", "agrofarm"),
+    ("/api/v1/koperasi", "koperasi"),
+    ("/api/v1/data-explorer/koperasi", "koperasi"),
+    ("/api/v1/freshfood", "freshfood"),
+    ("/api/v1/data-explorer/freshfood", "freshfood"),
+    ("/api/v1/coldchain", "coldchain"),
+    ("/api/v1/data-explorer/coldchain", "coldchain"),
+    ("/api/v1/supermart", "supermart"),
+    ("/api/v1/data-explorer/supermart", "supermart"),
+]
+
+
+def service_key_for_path(path: str) -> str:
+    for prefix, svc in _PATH_SERVICE_PREFIXES:
+        if path.startswith(prefix):
+            return svc
+    return "global"
+
+
+def service_base_for_path(path: str) -> str:
+    svc = service_key_for_path(path)
+    return service_url_for_enterprise(svc).rstrip("/")
 
 
 def _error_text(r: httpx.Response) -> str:
@@ -361,12 +397,21 @@ def _error_text(r: httpx.Response) -> str:
 
 def api_call(method: str, path: str, *, token: str, json: Optional[dict] = None,
              params: Optional[dict] = None, timeout: float = 60.0) -> Tuple[bool, Any]:
-    """Returns (ok, data). On failure `data` is a short, human-readable message."""
+    """Returns (ok, data). Routes to Option 2 enterprise port (8000-8005) with fallback to 8000."""
+    target_base = service_base_for_path(path)
     try:
-        r = httpx.request(method, f"{API_BASE}{path}", json=json, params=params,
+        r = httpx.request(method, f"{target_base}{path}", json=json, params=params,
                           headers={"X-Scoped-Token": token}, timeout=timeout)
     except httpx.ConnectError:
-        return False, "Layanan API tidak dapat dihubungi. Pastikan server FastAPI berjalan di port 8000."
+        if target_base != API_BASE:
+            try:
+                r = httpx.request(method, f"{API_BASE}{path}", json=json, params=params,
+                                  headers={"X-Scoped-Token": token}, timeout=timeout)
+            except httpx.ConnectError:
+                port = ENTERPRISE_PORTS.get(service_key_for_path(path), 8000)
+                return False, f"Layanan API port {port} (dan fallback 8000) tidak dapat dihubungi."
+        else:
+            return False, "Layanan API Orchestrator (port 8000) tidak dapat dihubungi."
     except httpx.TimeoutException:
         return False, "Layanan API terlalu lama merespons. Coba lagi sebentar lagi."
     except Exception as exc:  # pragma: no cover - defensive
@@ -406,6 +451,21 @@ def api_online() -> bool:
     return _api_healthy()
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def services_health() -> Dict[str, Tuple[int, bool]]:
+    """Return {service_key: (port, is_online)} across ports 8000-8005."""
+    out: Dict[str, Tuple[int, bool]] = {}
+    for svc, base_url in all_service_urls().items():
+        port = ENTERPRISE_PORTS[svc]
+        ok = False
+        try:
+            ok = httpx.get(f"{base_url}/api/v1/health", timeout=1.2).status_code == 200
+        except Exception:
+            ok = False
+        out[svc] = (port, ok)
+    return out
+
+
 def _api_healthy() -> bool:
     try:
         return httpx.get(f"{API_BASE}/api/v1/health", timeout=2.5).status_code == 200
@@ -443,26 +503,82 @@ def ensure_api() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Session helpers
+# Session helpers (Multi-Company aware)
 # ---------------------------------------------------------------------------
 def init_session() -> None:
     ss = st.session_state
     ss.setdefault("role", None)
+    ss.setdefault("company_id", None)
+    ss.setdefault("pending_enterprise", None)
     ss.setdefault("scenario", "NORMAL")
     ss.setdefault("cycles", {})
     ss.setdefault("baselines", {})
+    ss.setdefault("mitra_company", {})
 
 
 def role_key() -> str:
     return st.session_state["role"]
 
 
-def role() -> Dict[str, str]:
-    return ROLES[role_key()]
+def company_id() -> str:
+    cid = st.session_state.get("company_id")
+    if cid and cid in COMPANIES:
+        return cid
+    rk = role_key()
+    return get_primary_company(rk).company_id if rk else "agrichain_global"
+
+
+def company() -> CompanyProfile:
+    return COMPANIES[company_id()]
+
+
+def companies_for_role(ent: str) -> List[CompanyProfile]:
+    return list_companies(ent, include_global=(ent == "global"))
+
+
+def set_company(cid: str) -> None:
+    comp = get_company(cid)
+    if comp is None:
+        return
+    st.session_state["role"] = comp.enterprise_type
+    st.session_state["company_id"] = comp.company_id
+    # Clear transient per-company page outputs when switching companies
+    for k in ("agro_pred", "ff_qc_res", "cc_eta_res", "sm_sla_res"):
+        st.session_state.pop(k, None)
+    _cached_call.clear()
+
+
+def target_company_id(ent: str) -> str:
+    """Active company_id for an enterprise operational page (supports both company login & Global Mitra switcher)."""
+    if role_key() == ent:
+        return company_id()
+    chosen = st.session_state.get("mitra_company", {}).get(ent)
+    if chosen and chosen in COMPANIES and COMPANIES[chosen].enterprise_type == ent:
+        return chosen
+    return get_primary_company(ent).company_id
+
+
+def role() -> Dict[str, Any]:
+    comp = company()
+    return {
+        "title": comp.role_title,
+        "org": comp.display_name,
+        "short_name": comp.short_name,
+        "person": comp.person,
+        "email": comp.email,
+        "token": comp.token,
+        "icon": comp.icon,
+        "summary": comp.summary,
+        "location": comp.location,
+        "company_id": comp.company_id,
+        "enterprise_type": comp.enterprise_type,
+        "service_port": comp.service_port,
+        "specialty": comp.specialty,
+    }
 
 
 def token() -> str:
-    return role()["token"]
+    return company().token
 
 
 def is_owner(enterprise: str) -> bool:

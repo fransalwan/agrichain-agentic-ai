@@ -15,7 +15,25 @@ except ImportError:
 
 _AUDIT_THREAD_LOCK = threading.Lock()
 
+from dataclasses import dataclass
+from src.protocols.company_registry import COMPANIES, TOKEN_TO_COMPANY, get_primary_company
 from src.protocols.fipa_epcis import now_wib_iso
+
+
+@dataclass(frozen=True)
+class TokenContext:
+    enterprise_type: str  # global | agrofarm | koperasi | freshfood | coldchain | supermart | unauthorized
+    company_id: Optional[str]
+    scope_level: str      # global | company | unauthorized
+
+    @property
+    def is_authorized(self) -> bool:
+        return self.enterprise_type != "unauthorized"
+
+    @property
+    def is_global(self) -> bool:
+        return self.enterprise_type == "global"
+
 
 # Strictly private attributes that MUST NEVER leak across enterprise API boundaries (Tabel 4.5)
 STRICTLY_PRIVATE_FIELDS: Dict[str, Set[str]] = {
@@ -39,31 +57,67 @@ SCOPED_TOKENS: Dict[str, str] = {
 }
 
 ROLE_SCOPE_TOKENS: Dict[str, str] = {
-    "tok_orchestrator_global_scope_v1": "global",
-    "tok_agrofarm_local_v1": "agrofarm",
-    "tok_agrofarm_shared_scope_v1": "agrofarm",
-    "tok_koperasi_local_v1": "koperasi",
-    "tok_koperasi_shared_scope_v1": "koperasi",
-    "tok_freshfood_local_v1": "freshfood",
-    "tok_freshfood_shared_scope_v1": "freshfood",
-    "tok_coldchain_local_v1": "coldchain",
-    "tok_coldchain_shared_scope_v1": "coldchain",
-    "tok_supermart_local_v1": "supermart",
-    "tok_supermart_shared_scope_v1": "supermart",
+    tok: COMPANIES[cid].enterprise_type for tok, cid in TOKEN_TO_COMPANY.items() if cid in COMPANIES
 }
+
+COMPANY_SCOPE_TOKENS: Dict[str, str] = dict(TOKEN_TO_COMPANY)
 
 
 def verify_scoped_token(agent_id: str, token: str) -> bool:
     if token in ROLE_SCOPE_TOKENS:
         if agent_id == "AGT-06":
-            return token in (SCOPED_TOKENS["AGT-06"], "tok_agrofarm_local_v1", "tok_koperasi_local_v1", "tok_freshfood_local_v1", "tok_coldchain_local_v1", "tok_supermart_local_v1")
+            return True
         return SCOPED_TOKENS.get(agent_id) == token or token == SCOPED_TOKENS["AGT-06"]
     return False
 
 
 def resolve_token_scope(token: str) -> str:
-    """Resolve caller's RBAC scope ('global', 'agrofarm', 'koperasi', 'freshfood', 'coldchain', 'supermart')."""
+    """Resolve caller's RBAC enterprise scope ('global', 'agrofarm', ..., or 'unauthorized')."""
     return ROLE_SCOPE_TOKENS.get(token, "unauthorized")
+
+
+def resolve_token_context(token: str) -> TokenContext:
+    """Resolve full multi-company RBAC context (enterprise_type + company_id)."""
+    cid = COMPANY_SCOPE_TOKENS.get(token)
+    if cid is None or cid not in COMPANIES:
+        return TokenContext(enterprise_type="unauthorized", company_id=None, scope_level="unauthorized")
+    comp = COMPANIES[cid]
+    return TokenContext(
+        enterprise_type=comp.enterprise_type,
+        company_id=comp.company_id,
+        scope_level="global" if comp.enterprise_type == "global" else "company",
+    )
+
+
+def resolve_effective_company_id(
+    ctx: TokenContext,
+    enterprise_type: str,
+    requested_company_id: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str]]:
+    """Enforce server-side tenant isolation for a target enterprise service.
+
+    Returns (effective_company_id, error_detail).
+    - A company caller in the same enterprise type may ONLY access its own `company_id`.
+    - Global orchestrator may inspect any company in the tier (defaulting to primary company).
+    - Callers from other enterprise types default to primary company (with private fields redacted).
+    """
+    if not ctx.is_authorized:
+        return None, "Invalid X-Scoped-Token"
+    ent = enterprise_type.lower().strip()
+    if requested_company_id:
+        target = COMPANIES.get(requested_company_id)
+        if target is None or target.enterprise_type != ent:
+            return None, f"Unknown company_id '{requested_company_id}' for enterprise '{ent}'"
+        if ctx.enterprise_type == ent and ctx.company_id != requested_company_id:
+            return None, (
+                f"Cross-company access denied: '{ctx.company_id}' cannot access "
+                f"tenant '{requested_company_id}' inside '{ent}'"
+            )
+        return requested_company_id, None
+
+    if ctx.enterprise_type == ent and ctx.company_id:
+        return ctx.company_id, None
+    return get_primary_company(ent).company_id, None
 
 
 def is_private_column(col_name: str) -> bool:
@@ -80,9 +134,17 @@ def redact_records_for_scope(
     records: List[Dict[str, Any]],
     target_enterprise: str,
     caller_scope: str,
+    caller_company_id: Optional[str] = None,
+    target_company_id: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], List[str]]:
-    """Server-side Data Sovereignty enforcement: redacts private columns unless caller owns the target enterprise."""
-    if caller_scope == target_enterprise.lower():
+    """Server-side Data Sovereignty enforcement: redacts private columns unless caller owns the target enterprise & company."""
+    same_ent = caller_scope == target_enterprise.lower()
+    same_company = (
+        target_company_id is None
+        or caller_company_id is None
+        or caller_company_id == target_company_id
+    )
+    if same_ent and same_company:
         return records, []
     redacted_cols: Set[str] = set()
     clean_rows: List[Dict[str, Any]] = []

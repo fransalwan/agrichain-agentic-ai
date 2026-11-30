@@ -34,32 +34,88 @@ if "_toast" in st.session_state:
 
 
 # ---------------------------------------------------------------------------
-# Sign-in
+# Sign-in (Multi-Company aware)
 # ---------------------------------------------------------------------------
-def _sign_in(key: str) -> None:
-    st.session_state["role"] = key
+def _sign_in_company(company_id: str) -> None:
+    core.set_company(company_id)
+    st.session_state["pending_enterprise"] = None
     st.session_state["scenario"] = "NORMAL"
     core.clear_cycles()
+
+
+def _on_flow_select(key: str) -> None:
+    if key == "global":
+        _sign_in_company("agrichain_global")
+        return
+    comps = core.companies_for_role(key)
+    if len(comps) <= 1:
+        _sign_in_company(comps[0].company_id)
+    else:
+        st.session_state["pending_enterprise"] = key
+
+
+@st.dialog("Pilih perusahaan mitra", width="medium")
+def _company_picker_dialog(ent: str) -> None:
+    name, icon, _ = ui.ENTERPRISE_NAMES[ent]
+    port = core.ENTERPRISE_PORTS[ent]
+    st.markdown(f"{icon} **{name}** · Layanan API Port `:{port}`")
+    st.caption("Pilih perusahaan spesifik yang ingin Anda akses. Setiap perusahaan memiliki token, data, dan ruang kerja terisolasi.")
+    for comp in core.companies_for_role(ent):
+        with st.container(border=True):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                with st.container():
+                    st.markdown(f"**{comp.display_name}**")
+                    st.caption(f":material/location_on: {comp.location} · `{comp.email}`")
+                    st.caption(comp.summary)
+                if st.button("Masuk", key=f"dlg_login_{comp.company_id}", type="primary", icon=":material/login:"):
+                    _sign_in_company(comp.company_id)
+                    st.rerun()
+    if st.button("Batal", type="tertiary"):
+        st.session_state["pending_enterprise"] = None
+        st.rerun()
 
 
 def sign_in_page() -> None:
     _, mid, _ = st.columns([1, 10, 1])
     with mid:
-        st.badge("Portal mitra rantai pasok tomat", icon=":material/eco:", color="primary")
-        st.title("Satu portal, dari kebun hingga rak toko")
-        st.markdown("Lima mitra bekerja dalam satu alur yang dikoordinasikan agen AI. "
-                    "**Pilih peran Anda di bawah** untuk masuk ke ruang kerja Anda.")
+        st.badge("Portal multi-perusahaan · Arsitektur Port 8000–8005", icon=":material/eco:", color="primary")
+        st.title("Satu portal, banyak perusahaan mitra")
+        st.markdown("Lima jenis enterprise (10 perusahaan mitra + 1 pusat kendali) berjalan pada service port "
+                    "independen (`8000–8005`). **Klik peran di diagram atau pilih langsung perusahaan di bawah.**")
         with st.container(horizontal=True, gap="medium"):
-            st.markdown(":material/sync_alt: Rencana pasokan terkoordinasi otomatis")
-            st.markdown(":material/verified_user: Keputusan berisiko disetujui manusia")
-            st.markdown(":material/lock: Data rahasia tiap mitra tetap terlindungi")
+            st.markdown(":material/sync_alt: Alokasi multi-supplier & *split order*")
+            st.markdown(":material/verified_user: Persetujuan HITL per perusahaan")
+            st.markdown(":material/lock: Isolasi data antar-perusahaan kompetitor")
         if not core.api_online():
-            st.warning("Layanan belum siap: server API (port 8000) tidak terhubung. Jalankan server API terlebih "
-                       "dahulu, lalu muat ulang halaman ini.", icon=":material/cloud_off:")
+            st.warning("Layanan belum siap: server API Orchestrator (port 8000) tidak terhubung. Jalankan layanan API "
+                       "terlebih dahulu, lalu muat ulang halaman ini.", icon=":material/cloud_off:")
         with st.container(border=True):
-            flow_login(on_login=_sign_in)
-        st.caption(":material/info: Akun demo tanpa kata sandi. Hak akses data tetap diperiksa di server sesuai "
-                   "peran yang dipilih.")
+            flow_login(on_login=_on_flow_select)
+
+        if st.session_state.get("pending_enterprise"):
+            _company_picker_dialog(st.session_state["pending_enterprise"])
+
+        st.subheader("Akses langsung per perusahaan", icon=":material/apartment:")
+        st.caption("Pilih tab jenis enterprise untuk masuk langsung ke perusahaan spesifik (contoh: FreshFood Bandung vs FreshFood Surabaya).")
+        tabs = st.tabs([
+            f"{ui.ENTERPRISE_NAMES[e][0]} (:{core.ENTERPRISE_PORTS[e]})" for e in core.ENTERPRISES
+        ])
+        for tab, ent in zip(tabs, core.ENTERPRISES):
+            with tab:
+                cols = st.columns(len(core.companies_for_role(ent)))
+                for col, comp in zip(cols, core.companies_for_role(ent)):
+                    with col, st.container(border=True):
+                        st.markdown(f"{comp.icon} **{comp.display_name}**")
+                        st.caption(f"{comp.location} · Port `:{comp.service_port}`")
+                        st.caption(comp.summary)
+                        st.caption(f"Akun: `{comp.email}`")
+                        if st.button(f"Masuk ke {comp.short_name}", key=f"quick_{comp.company_id}",
+                                     type="primary", icon=":material/login:", width="stretch"):
+                            _sign_in_company(comp.company_id)
+                            st.rerun()
+
+        st.caption(":material/info: Akun demo tanpa kata sandi. Hak akses data antar-perusahaan tetap divalidasi di server "
+                   "berdasarkan `X-Scoped-Token` (`enterprise_type` + `company_id`).")
 
 
 # ---------------------------------------------------------------------------
@@ -122,11 +178,33 @@ def _set_scenario() -> None:
     st.session_state["scenario"] = st.session_state["_scenario_widget"]
 
 
+def _switch_company() -> None:
+    new_cid = st.session_state["_company_switcher"]
+    if new_cid != core.company_id():
+        core.set_company(new_cid)
+        comp = core.company()
+        st.session_state["_toast"] = (f"Beralih ke {comp.display_name} (Port :{comp.service_port}).", ":material/swap_horiz:")
+
+
 def sidebar() -> None:
     r = core.role()
+    ent = core.role_key()
     # Widget state is reset on page switches, so the chosen scenario lives in its own key.
     st.session_state["_scenario_widget"] = st.session_state["scenario"]
     with st.sidebar:
+        # Company Switcher for multi-company tiers (Demo / Holding convenience)
+        tier_companies = core.companies_for_role(ent)
+        if ent != "global" and len(tier_companies) > 1:
+            st.session_state["_company_switcher"] = core.company_id()
+            st.selectbox(
+                "Perusahaan aktif",
+                [c.company_id for c in tier_companies],
+                format_func=lambda cid: f"{core.COMPANIES[cid].display_name}",
+                key="_company_switcher",
+                on_change=_switch_company,
+                help="Mode demo/holding: ganti perusahaan dalam jenis enterprise yang sama untuk melihat isolasi data & kapasitas masing-masing.",
+            )
+
         # Demo controls are kept apart from the work menu: real stakeholders do not pick scenarios.
         with st.expander("Mode demo", icon=":material/science:", expanded=st.session_state["scenario"] != "NORMAL"):
             st.selectbox("Kondisi simulasi", list(core.SCENARIOS), format_func=lambda k: core.SCENARIOS[k][0],
@@ -136,15 +214,27 @@ def sidebar() -> None:
         if st.button("Perbarui data", icon=":material/refresh:", width="stretch"):
             core.clear_cycles()
             core.api_online.clear()
+            core.services_health.clear()
             core._cached_call.clear()
             st.rerun()
-        online = core.api_online()
-        st.badge("Terhubung ke server" if online else "Server tidak terhubung",
-                 color="green" if online else "red", icon=":material/cloud_done:" if online else ":material/cloud_off:")
+
+        svc_health = core.services_health()
+        port, svc_ok = svc_health.get(ent, (r["service_port"], core.api_online()))
+        if ent == "global":
+            up = sum(1 for _, ok in svc_health.values() if ok)
+            st.badge(f"Port 8000–8005 · {up}/{len(svc_health)} aktif",
+                     color="green" if up == len(svc_health) else ("orange" if up > 0 else "red"),
+                     icon=":material/dns:")
+        else:
+            st.badge(f"API Port :{port} · {'Aktif' if svc_ok else 'Fallback :8000'}",
+                     color="green" if svc_ok else "orange",
+                     icon=":material/cloud_done:" if svc_ok else ":material/cloud_off:")
+
         st.space("medium")
         with st.container(border=True):
             st.markdown(f"{r['icon']} **{r['org']}**")
-            st.caption(r["title"])
+            st.caption(f"{r['title']} · {r['location']}")
+            st.caption(f"Tenant: `{r['company_id']}` · Port `:{r['service_port']}`")
             st.button("Keluar", icon=":material/logout:", on_click=_sign_out, width="stretch", type="tertiary")
 
 
@@ -168,6 +258,8 @@ else:
     with st.empty().container():
         with st.container(horizontal=True, vertical_alignment="bottom"):
             st.title(page.title.split(" · 1")[0])
+            comp = core.company()
+            st.badge(f"{comp.display_name} · :{comp.service_port}", color="blue", icon=":material/apartment:")
             scen = st.session_state["scenario"]
             if scen != "NORMAL":
                 st.badge(f"Simulasi: {core.SCENARIOS[scen][0]}", color="orange", icon=":material/science:",
