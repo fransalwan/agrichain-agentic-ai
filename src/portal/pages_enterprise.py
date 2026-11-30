@@ -342,17 +342,21 @@ TRAFFIC = {0: "Lancar", 1: "Sedang", 2: "Padat"}
 def _route_map(plan: Dict[str, Any]) -> go.Figure:
     palette = ["#0F766E", "#2563EB", "#D97706", "#7C3AED"]
     fig = go.Figure()
+    use_maplibre = hasattr(go, "Scattermap")
+    trace_cls = go.Scattermap if use_maplibre else go.Scattermapbox
     for i, r in enumerate(plan.get("routes", [])):
         coords = r.get("coords", [])
         if not coords:
             continue
-        fig.add_trace(go.Scattermap(
+        fig.add_trace(trace_cls(
             lat=[c["lat"] for c in coords], lon=[c["lon"] for c in coords], mode="lines+markers",
             name=f"{r['truck']} · {r['distance_km']} km", line=dict(width=4, color=palette[i % 4]),
             marker=dict(size=10, color=palette[i % 4]),
             hovertext=[f"{c['name']} · tiba {core.minutes_to_clock(c['arrival_min'])}" for c in coords], hoverinfo="text",
         ))
-    fig.update_layout(map=dict(style="open-street-map", center=dict(lat=-7.775, lon=110.355), zoom=10.3),
+    map_cfg = dict(style="open-street-map", center=dict(lat=-7.775, lon=110.355), zoom=10.3)
+    layout_kw = {"map": map_cfg} if use_maplibre else {"mapbox": map_cfg}
+    fig.update_layout(**layout_kw,
                       height=420, margin=dict(l=0, r=0, t=0, b=0),
                       legend=dict(orientation="h", y=0.01, x=0.01, bgcolor="rgba(255,255,255,0.9)"))
     return fig

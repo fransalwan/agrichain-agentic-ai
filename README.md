@@ -66,28 +66,31 @@
 
 ---
 
-## Galeri Screenshot Aplikasi Aktual (v2.1 — High-Contrast Light Mode)
+## Galeri Screenshot Aplikasi Aktual (v2.3 — Multi-Company Portal & 6 Port `8000–8005`)
 
-### 1. Global Command Center — Executive Briefing, Impact-Preview HITL Console, KPI Delta, Sankey & Decision Shift
+### 0. Multi-Company Sign-In Portal (`:8501`) — Diagram Alur & Akses Langsung 10 Perusahaan (`8001–8005`)
+![Multi-Company Stakeholder Portal Login](./docs/screenshots/08_multi_company_login_portal.png)
+
+### 1. Global Control Center (`:8000`) — 6/6 Port Aktif, KPI Ekosistem, & Status 5 Tier Mitra
 ![Global Control Center](./docs/screenshots/01_global_control_center.png)
 
-### 2. LangGraph Decision Trace, Canonical Lineage (`block_id → po_ref`), FIPA-ACL Feed & SHA-256 Audit Trail
+### 2. LangGraph Decision Trace, Log Audit SHA-256 & Status Agen AI
 ![Decision Trace, Lineage and Audit Trail](./docs/screenshots/02_decision_trace_audit.png)
 
-### 3. Modul AgroFarm v2 (`AGT-01`) — Crop Monitoring 14d ± 2σ, 80% Quantile PI, Feature Importance & Live Predictor
+### 3. Modul AgroFarm (`AgroFarm Lembang :8001`) — Pemantauan NDVI 14d ± 2σ, Company Switcher & Prediksi Panen
 ![AgroFarm v2 NDVI and PI80](./docs/screenshots/03_agrofarm_v2_ndvi_pi80.png)
 
-### 4. Modul ColdChain v2 (`AGT-04`) — Peta Geospasial OR-Tools VRPTW, Fleet/Shipments CRUD, XGBoost ETA & SOP 7–12°C
+### 4. Modul ColdChain (`ColdChain Prima :8004`) — Rute OR-Tools VRPTW, Armada & Company Switcher
 ![ColdChain v2 VRPTW Map and Telemetry](./docs/screenshots/04_coldchain_anomaly_cvrp.png)
 
-### 5. Modul FreshFood (`AGT-03`), Koperasi (`AGT-02`) & SuperMart (`AGT-05`) — Galeri Citra RGB CNN, Harga & Permintaan
+### 5. Modul FreshFood (`FreshFood Surabaya :8003`) — Jadwal FEFO, Kapasitas Pabrik (1.500 kg) & Company Switcher
 ![FreshFood Koperasi SuperMart](./docs/screenshots/05_freshfood_koperasi_supermart.png)
 
-### 6. Server-Side Privacy Data Explorer (`🔒 REDACTED` via `X-Scoped-Token`) & Grafik Benchmark Bab 9
+### 6. Server-Side Privacy Data Explorer (`company_id` Tenant Isolation & RBAC Firewall)
 ![Server-Side Data Explorer and Privacy Firewall](./docs/screenshots/06_data_explorer_privacy.png)
 
-### 7. FastAPI Multi-Enterprise Gateway v2.1 — Swagger UI (20 Endpoint, `:8000/docs`)
-![FastAPI Swagger Gateway v2.1](./docs/screenshots/07_fastapi_swagger_gateway.png)
+### 7. FastAPI Global Orchestrator & Company Registry (`:8000/docs`, OAS 3.1)
+![FastAPI Swagger Gateway v2.3](./docs/screenshots/07_fastapi_swagger_gateway.png)
 
 ---
 

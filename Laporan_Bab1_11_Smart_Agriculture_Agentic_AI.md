@@ -1142,39 +1142,51 @@ Mekanisme kunci yang ditambahkan pada v2.3 meliputi:
    - **`tests/test_multi_company.py` (5/5 PASSED):** memverifikasi (1) `/api/v1/health` pada seluruh **6 service independen Opsi 2 (`8000–8005`)**; (2) direktori **10 perusahaan mitra** pada `/api/v1/companies`; (3) perbedaan jadwal kapasitas & isolasi `403 Forbidden` antara `freshfood_bdg` dan `freshfood_sby`; (4) isolasi lintas perusahaan pada AgroFarm, Koperasi, ColdChain, dan SuperMart; serta (5) optimasi *multi-supplier split-order* `solve_multi_company_milp_fefo` dan penegakan hak akses **HITL per perusahaan**.
    - **Verifikasi Live 6-Port & Portal:** Keenam server Uvicorn (`:8000–:8005`) dan portal Streamlit (`:8501`) telah dijalankan bersamaan dan diverifikasi live melalui `/api/v1/services/health` (`6/6 services online`) serta uji lintas tenant langsung di port `:8003` (`bdg_cap=2000.0`, `sby_cap=1500.0`, `cross_tenant_status=403`).
 
-## 8.4 Implementasi Antarmuka Aktual (*Demo-Ready Role-Adaptive Cockpit v2.1* & FastAPI Swagger)
+## 8.4 Implementasi Antarmuka Aktual (*Multi-Company Stakeholder Portal v2.3* & FastAPI Swagger)
 
-Seluruh layar antarmuka telah dijalankan secara langsung pada server aktif (`Streamlit :8501` terhubung via HTTP ke `FastAPI :8000`) dan diaudit otomatis menggunakan headless Chrome (*Playwright*) termasuk seluruh 6 tombol preset *1-Klik Presenter Storyboard* dan tombol *Reset* dengan hasil **0 galat *runtime* (`stException = 0`)**. Lima tangkapan layar utama disajikan pada **Gambar 8.1** hingga **Gambar 8.5**.
+Seluruh layar antarmuka telah dijalankan secara langsung pada server aktif (`Streamlit :8501` terhubung ke 6 port service FastAPI `:8000–:8005`) dan diaudit menggunakan headless Chrome (*Playwright*) pada seluruh peran perusahaan. Enam tangkapan layar utama disajikan pada **Gambar 8.0** hingga **Gambar 8.5**.
+
+```image
+docs/screenshots/08_multi_company_login_portal.png
+```
+
+**Gambar 8.0.** *Multi-Company Stakeholder Portal v2.3 (`:8501`)* — Diagram Alur Interaktif & Tab Akses Langsung 10 Perusahaan Mitra (`:8001–:8005`)
 
 ```image
 docs/screenshots/01_global_control_center.png
 ```
 
-**Gambar 8.1.** *Global Command Center v2.1* — *1-Klik Presenter Storyboard*, *Live 5-Enterprise Closed-Loop Strip*, *HITL Quick-Action Bar*, 6 Kartu KPI, dan Grafik *Sankey* & *Decision Shift*
+**Gambar 8.1.** *Global Control Center v2.3 (`:8000`)* — Status `Port 8000–8005 · 6/6 aktif`, KPI Ekosistem, & Strip 5 Tier Mitra
 
 ```image
 docs/screenshots/03_agrofarm_v2_ndvi_pi80.png
 ```
 
-**Gambar 8.2.** Modul AgroFarm v2 (`AGT-01`) — Pemantauan Blok Lahan 14-Hari ± 2σ, *80% Quantile PI*, dan *Feature Importance*
+**Gambar 8.2.** Modul AgroFarm (`AgroFarm Lembang :8001`) — Pemantauan Blok Lahan NDVI 14-Hari ± 2σ, *Company Switcher*, dan Prediksi Panen
 
 ```image
 docs/screenshots/04_coldchain_anomaly_cvrp.png
 ```
 
-**Gambar 8.3.** Modul ColdChain v2 (`AGT-04`) — Peta Geospasial OR-Tools VRPTW (*Auto-Sync* `COLD_STORAGE_DROP`) dan Ringkasan Jadwal Armada
+**Gambar 8.3.** Modul ColdChain (`ColdChain Prima :8004`) — Rute OR-Tools VRPTW, *Company Switcher*, dan Ringkasan Armada
+
+```image
+docs/screenshots/05_freshfood_koperasi_supermart.png
+```
+
+**Gambar 8.3b.** Modul FreshFood (`FreshFood Surabaya :8003`) — Jadwal FEFO (`1.500 kg` reguler, dok `08:30–12:30`) & *Company Switcher* di Sidebar
 
 ```image
 docs/screenshots/06_data_explorer_privacy.png
 ```
 
-**Gambar 8.4.** *Server-Side Privacy-Enforced Data Explorer* — Bukti Langsung *Side-by-Side* 1-Layar (`Token Global → 🔒 REDACTED` vs `Pemilik DB Koperasi → 🔓 Terbuka`)
+**Gambar 8.4.** *Server-Side Privacy-Enforced Data Explorer* — Query Terisolasi per `company_id` & Port Service
 
 ```image
 docs/screenshots/07_fastapi_swagger_gateway.png
 ```
 
-**Gambar 8.5.** FastAPI Multi-Enterprise API Gateway v2.1 — Dokumentasi Swagger UI (`20 Endpoint` Full 5-Enterprise Parity)
+**Gambar 8.5.** FastAPI Global Orchestrator & Company Registry (`:8000/docs`) — Dokumentasi Swagger UI v2.3 (OAS 3.1)
 
 ## 8.5 Kendala Implementasi yang Dihadapi dan Strategi Mitigasi
 
